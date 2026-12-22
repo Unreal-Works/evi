@@ -21,7 +21,7 @@ evi fmt -- src/shared
 evi lint -- src/shared/Hello.luau
 ```
 
-[examples/diagnostics](https://github.com/evilbocchi/evi/tree/master/examples/diagnostics)
+[examples/diagnostics](https://github.com/Unreal-Works/evi/tree/master/examples/diagnostics)
 is a broken project that shows what the messages look like.
 
 ## Settings

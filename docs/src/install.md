@@ -5,7 +5,7 @@ your project, so that everyone who works on it gets the same version:
 
 ```toml
 [tools]
-"github:evilbocchi/evi" = "latest"
+"github:Unreal-Works/evi" = "latest"
 "github:rustudio-org/rustudio" = "latest" # recommended for headless testing
 ```
 
@@ -24,7 +24,7 @@ You need [Rust](https://rustup.rs/), CMake, and a C++ compiler for the Luau lang
 server.
 
 ```sh
-git clone --recursive https://github.com/evilbocchi/evi
+git clone --recursive https://github.com/Unreal-Works/evi
 cd evi
 cargo install --locked --path .
 ```

@@ -27,9 +27,9 @@ evi test --coverage           # table in the terminal and coverage/lcov.info
 Tests run on the server. The game's own scripts stay off, so that they don't get in
 the way. `--run-scripts` turns them on.
 
-[examples/testing](https://github.com/evilbocchi/evi/tree/master/examples/testing) is
+[examples/testing](https://github.com/Unreal-Works/evi/tree/master/examples/testing) is
 a small project to try it on.
-[examples/demo](https://github.com/evilbocchi/evi/tree/master/examples/demo) is a full
+[examples/demo](https://github.com/Unreal-Works/evi/tree/master/examples/demo) is a full
 game that uses it. Run `evi sync` there first to install its packages.
 
 ## Snapshots

@@ -14,7 +14,7 @@
 
 ```toml
 [tools]
-"github:evilbocchi/evi" = "latest"
+"github:Unreal-Works/evi" = "latest"
 "github:rustudio-org/rustudio" = "latest" # recommended for headless testing
 ```
 
