@@ -148,6 +148,10 @@ pub struct TestConfig {
     /// Jest in the place, and any other value is a model file, project file or
     /// directory to put in the place instead of the bundled Jest.
     pub jest: Option<String>,
+    /// Where in the DataModel evi puts the bundled Jest (or a file passed to
+    /// `jest`). The first entry is a Roblox service and the last is the folder
+    /// holding `JestGlobals`.
+    pub jest_path: Vec<String>,
     /// Seconds of Play before the run is stopped.
     pub timeout: f32,
     /// Let the game's own scripts run alongside the tests.
@@ -159,6 +163,7 @@ impl Default for TestConfig {
     fn default() -> Self {
         Self {
             jest: None,
+            jest_path: crate::testing::jest::default_path(),
             timeout: 60.0,
             run_scripts: false,
             coverage: CoverageConfig::default(),
@@ -724,6 +729,7 @@ args = []
 
 [test]
 # jest = "game.ReplicatedStorage.DevPackages.Jest"
+jest_path = ["ReplicatedStorage", "Jest"]
 timeout = 60
 run_scripts = false
 
@@ -770,6 +776,7 @@ mod tests {
         assert_eq!(assets.output, AssetsConfig::default().output);
         assert!(parsed.rbx.creator.is_none());
         assert!(parsed.test.jest.is_none());
+        assert_eq!(parsed.test.jest_path, ["ReplicatedStorage", "Jest"]);
         assert_eq!(parsed.test.timeout, 60.0);
         assert_eq!(
             parsed.test.coverage.reporters,
@@ -780,11 +787,13 @@ mod tests {
     #[test]
     fn test_section_parses() {
         let parsed: EviConfig = toml::from_str(
-            "[test]\njest = \"bundled\"\n\n[test.coverage]\nreporters = [\"json-summary\"]\n\n\
+            "[test]\njest = \"bundled\"\njest_path = [\"ServerStorage\", \"Testing\", \"Jest\"]\n\n\
+             [test.coverage]\nreporters = [\"json-summary\"]\n\n\
              [test.coverage.threshold]\nbranches = 70\nlines = 82.5\n",
         )
         .expect("parse");
         assert_eq!(parsed.test.jest.as_deref(), Some("bundled"));
+        assert_eq!(parsed.test.jest_path, ["ServerStorage", "Testing", "Jest"]);
         assert_eq!(
             parsed.test.coverage.reporters,
             [CoverageReporter::JsonSummary]

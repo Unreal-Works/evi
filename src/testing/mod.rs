@@ -83,7 +83,7 @@ pub fn run(config: &EviConfig, args: &TestArgs) -> Result<()> {
     if !settings.run_scripts {
         jest::disable_scripts(&mut place);
     }
-    let jest = jest::install(&mut place, &choice)?;
+    let jest = jest::install(&mut place, &choice, &settings.jest_path)?;
     let options = RunnerOptions {
         test_name_pattern: args
             .test_name_pattern

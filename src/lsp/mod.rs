@@ -107,7 +107,7 @@ impl ProxyState {
 
         match status {
             Ok(status) if status.success() => {
-                crate::commands::describe_injected(&project.sourcemap_path);
+                crate::commands::describe_injected(&project.sourcemap_path, &project.jest_path);
                 tracing::debug!(
                     project = %project.name,
                     sourcemap = %project.sourcemap_path.display(),

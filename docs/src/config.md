@@ -227,6 +227,9 @@ analyze = true
 # A Jest in the place, a model, a project file, a directory, or "bundled"
 # jest = "game.ReplicatedStorage.DevPackages.Jest"
 
+# Where evi puts the bundled Jest (or a file passed to jest)
+jest_path = ["ReplicatedStorage", "Jest"]
+
 # Seconds
 timeout = 60
 

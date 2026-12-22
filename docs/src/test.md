@@ -71,6 +71,14 @@ jest = "game.ReplicatedStorage.DevPackages.Jest"
 It can be a path in the game like this one, a model file, a project file, a directory,
 or `"bundled"` for evi's own.
 
+`jest_path` changes where evi puts the bundled Jest (or a file passed to `jest`). The
+first entry is a service and the last is the folder that holds `JestGlobals`:
+
+```toml
+[test]
+jest_path = ["ReplicatedStorage", "DevPackages", "Jest"]
+```
+
 ## Coverage
 
 Turn it on for every run, and fail the run when it gets too low:

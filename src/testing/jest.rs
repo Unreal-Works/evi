@@ -23,9 +23,28 @@ const BUNDLED: &[u8] = include_bytes!("../../vendor/jest-roblox/jest-roblox.rbxm
 /// The module that tests require, with types for editors and `evi analyze`.
 const GLOBALS: &str = include_str!("../../vendor/jest-roblox/JestGlobals.luau");
 
-/// Folder in ReplicatedStorage that holds the injected Jest, so tests can
-/// `require(ReplicatedStorage.Jest.JestGlobals)`.
-const FOLDER: &str = "Jest";
+/// Default location in the DataModel that holds the injected Jest, so tests
+/// can `require(ReplicatedStorage.Jest.JestGlobals)`.
+pub const DEFAULT_PATH: &[&str] = &["ReplicatedStorage", "Jest"];
+
+pub fn default_path() -> Vec<String> {
+    DEFAULT_PATH
+        .iter()
+        .map(|segment| (*segment).to_string())
+        .collect()
+}
+
+fn split_target(target: &[String]) -> Result<(&str, &[String], &str)> {
+    if target.len() < 2 || target.iter().any(|segment| segment.trim().is_empty()) {
+        bail!(
+            "test.jest_path must have at least a service and a folder name \
+             (for example [\"ReplicatedStorage\", \"Jest\"])"
+        );
+    }
+    let (service, rest) = target.split_first().expect("len >= 2");
+    let (folder, parents) = rest.split_last().expect("len >= 1");
+    Ok((service.as_str(), parents, folder.as_str()))
+}
 
 /// Folder in ServerStorage that hands the runner its inputs.
 const SUPPORT: &str = "EviTest";
@@ -74,7 +93,7 @@ pub struct RunnerOptions {
 }
 
 /// Make sure the place holds a Jest, and return its `Jest` module.
-pub fn install(place: &mut Place, choice: &Choice) -> Result<Ref> {
+pub fn install(place: &mut Place, choice: &Choice, target: &[String]) -> Result<Ref> {
     let model = match choice {
         Choice::Instance(path) => {
             let Some(id) = place.find(path) else {
@@ -98,19 +117,35 @@ pub fn install(place: &mut Place, choice: &Choice) -> Result<Ref> {
         Choice::File(path) => place::read_dom(path)
             .with_context(|| format!("test.jest: failed to load {}", path.display()))?,
     };
-    inject(place, model, choice)
+    inject(place, model, choice, target)
 }
 
 fn bundled() -> Result<WeakDom> {
     rbx_binary::from_reader(BUNDLED).context("failed to read the bundled Jest")
 }
 
-fn inject(place: &mut Place, mut model: WeakDom, choice: &Choice) -> Result<Ref> {
-    let replicated_storage = place.service("ReplicatedStorage");
-    if place.child(replicated_storage, FOLDER).is_some() {
+fn inject(
+    place: &mut Place,
+    mut model: WeakDom,
+    choice: &Choice,
+    target: &[String],
+) -> Result<Ref> {
+    let (service, parents, folder_name) = split_target(target)?;
+    let mut parent = place.service(service);
+    for segment in parents {
+        parent = match place.child(parent, segment) {
+            Some(id) => id,
+            None => place
+                .dom
+                .insert(parent, InstanceBuilder::new("Folder").with_name(segment)),
+        };
+    }
+    if place.child(parent, folder_name).is_some() {
+        let full = target.join(".");
         bail!(
-            "evi test puts Jest at ReplicatedStorage.{FOLDER}, but the project already has \
-             something else there. Rename it, or point test.jest at your own Jest"
+            "evi test puts Jest at {full}, but the project already has \
+             something else there. Rename it, set test.jest_path, or point \
+             test.jest at your own Jest"
         );
     }
 
@@ -132,8 +167,8 @@ fn inject(place: &mut Place, mut model: WeakDom, choice: &Choice) -> Result<Ref>
         .map(|instance| instance.children().to_vec())
         .unwrap_or_default();
     let folder = place.dom.insert(
-        replicated_storage,
-        InstanceBuilder::new("Folder").with_name(FOLDER),
+        parent,
+        InstanceBuilder::new("Folder").with_name(folder_name),
     );
     for child in children {
         model.transfer(child, &mut place.dom, folder);
@@ -332,12 +367,12 @@ pub fn needs_build(path: &Path) -> bool {
 
 /// Tell luau-lsp about the bundled Jest.
 ///
-/// Tests require it from `ReplicatedStorage.Jest`, which only exists while evi
-/// runs them, so analysis would otherwise report every one of those requires.
+/// Tests require it from the configured path, which only exists while evi runs
+/// them, so analysis would otherwise report every one of those requires.
 /// Projects without tests, or with a Jest of their own, are left alone.
-pub fn add_to_sourcemap(path: &Path) -> Result<()> {
+pub fn add_to_sourcemap(path: &Path, target: &[String]) -> Result<()> {
     let mut root = SourcemapNode::read(path)?;
-    if !describe_jest(&mut root, &types_path()) {
+    if !describe_jest(&mut root, &types_path(), target)? {
         return Ok(());
     }
     write_types()?;
@@ -345,7 +380,8 @@ pub fn add_to_sourcemap(path: &Path) -> Result<()> {
         .with_context(|| format!("failed to write {}", path.display()))
 }
 
-fn describe_jest(root: &mut SourcemapNode, types: &Path) -> bool {
+fn describe_jest(root: &mut SourcemapNode, types: &Path, target: &[String]) -> Result<bool> {
+    let (service, parents, folder_name) = split_target(target)?;
     let has_tests = root.any(&|node| {
         node.class_name == "ModuleScript"
             && node.file_paths.iter().any(|path| {
@@ -355,11 +391,10 @@ fn describe_jest(root: &mut SourcemapNode, types: &Path) -> bool {
     });
     let has_jest = root.any(&|node| node.name.eq_ignore_ascii_case("jest"));
     if root.class_name != "DataModel" || !has_tests || has_jest {
-        return false;
+        return Ok(false);
     }
 
-    let service = "ReplicatedStorage";
-    let index = root
+    let service_index = root
         .children
         .iter()
         .position(|child| child.class_name == service)
@@ -371,8 +406,31 @@ fn describe_jest(root: &mut SourcemapNode, types: &Path) -> bool {
             });
             root.children.len() - 1
         });
-    root.children[index].children.push(SourcemapNode {
-        name: FOLDER.to_string(),
+    let mut current = &mut root.children[service_index];
+    for segment in parents {
+        let next_index = current
+            .children
+            .iter()
+            .position(|child| child.name == *segment)
+            .unwrap_or_else(|| {
+                current.children.push(SourcemapNode {
+                    name: segment.to_string(),
+                    class_name: "Folder".to_string(),
+                    ..SourcemapNode::default()
+                });
+                current.children.len() - 1
+            });
+        current = &mut current.children[next_index];
+    }
+    if current
+        .children
+        .iter()
+        .any(|child| child.name == folder_name)
+    {
+        return Ok(false);
+    }
+    current.children.push(SourcemapNode {
+        name: folder_name.to_string(),
         class_name: "Folder".to_string(),
         children: vec![SourcemapNode {
             name: "JestGlobals".to_string(),
@@ -382,7 +440,7 @@ fn describe_jest(root: &mut SourcemapNode, types: &Path) -> bool {
         }],
         ..SourcemapNode::default()
     });
-    true
+    Ok(true)
 }
 
 fn types_path() -> PathBuf {
@@ -446,10 +504,71 @@ mod tests {
                 .with_name("Shared")
                 .with_child(module("Jest", "return 'a joke'")),
         ]);
-        let jest = install(&mut place, &Choice::Auto).expect("install");
+        let jest = install(&mut place, &Choice::Auto, &default_path()).expect("install");
         assert_eq!(place.full_name(jest), "ReplicatedStorage.Jest._Index.Jest");
         assert!(place.find("ReplicatedStorage.Jest.JestGlobals").is_some());
         assert!(hook_service_lookup(&mut place) > 0);
+    }
+
+    #[test]
+    fn bundled_jest_can_be_injected_into_a_custom_path() {
+        let mut place = place(vec![
+            InstanceBuilder::new("Folder").with_name("DevPackages"),
+        ]);
+        let target = vec![
+            "ReplicatedStorage".to_string(),
+            "DevPackages".to_string(),
+            "Jest".to_string(),
+        ];
+        let jest = install(&mut place, &Choice::Bundled, &target).expect("install");
+        assert_eq!(
+            place.full_name(jest),
+            "ReplicatedStorage.DevPackages.Jest._Index.Jest"
+        );
+        assert!(
+            place
+                .find("ReplicatedStorage.DevPackages.Jest.JestGlobals")
+                .is_some()
+        );
+
+        let nested = vec![
+            "ServerStorage".to_string(),
+            "Testing".to_string(),
+            "Vendor".to_string(),
+            "Jest".to_string(),
+        ];
+        let jest = install(&mut place, &Choice::Bundled, &nested).expect("install");
+        assert_eq!(
+            place.full_name(jest),
+            "ServerStorage.Testing.Vendor.Jest._Index.Jest"
+        );
+        assert!(
+            place
+                .find("ServerStorage.Testing.Vendor.Jest.JestGlobals")
+                .is_some()
+        );
+    }
+
+    #[test]
+    fn invalid_jest_path_is_rejected() {
+        let mut place = place(vec![]);
+        let err = install(
+            &mut place,
+            &Choice::Bundled,
+            &["ReplicatedStorage".to_string()],
+        )
+        .unwrap_err()
+        .to_string();
+        assert!(err.contains("test.jest_path"), "{err}");
+
+        let err = install(
+            &mut place,
+            &Choice::Bundled,
+            &["ReplicatedStorage".to_string(), "".to_string()],
+        )
+        .unwrap_err()
+        .to_string();
+        assert!(err.contains("test.jest_path"), "{err}");
     }
 
     #[test]
@@ -473,12 +592,12 @@ mod tests {
                 ))
         };
         let mut own = place(vec![packages()]);
-        let jest = install(&mut own, &Choice::Auto).expect("install");
+        let jest = install(&mut own, &Choice::Auto, &default_path()).expect("install");
         assert_eq!(own.full_name(jest), "ReplicatedStorage.DevPackages.Jest");
         assert!(own.find("ReplicatedStorage.Jest").is_none());
 
         let mut forced = place(vec![packages()]);
-        let jest = install(&mut forced, &Choice::Bundled).expect("install");
+        let jest = install(&mut forced, &Choice::Bundled, &default_path()).expect("install");
         assert_eq!(forced.full_name(jest), "ReplicatedStorage.Jest._Index.Jest");
     }
 
@@ -496,35 +615,60 @@ mod tests {
             .expect("sourcemap")
         };
         let types = Path::new("/types/JestGlobals.luau");
+        let default = default_path();
 
         let mut tested = sourcemap("src/a.spec.luau", "Shared");
-        assert!(describe_jest(&mut tested, types));
+        assert!(describe_jest(&mut tested, types, &default).expect("describe"));
         let jest = &tested.children[0].children[2];
         assert_eq!(jest.name, "Jest");
         assert_eq!(jest.children[0].file_paths, [types]);
 
-        assert!(!describe_jest(
-            &mut sourcemap("src/a.luau", "Shared"),
-            types
-        ));
-        assert!(!describe_jest(
-            &mut sourcemap("src/a.spec.luau", "Jest"),
-            types
-        ));
+        let mut nested = sourcemap("src/a.spec.luau", "Shared");
+        let custom = vec![
+            "ReplicatedStorage".to_string(),
+            "Shared".to_string(),
+            "Testing".to_string(),
+            "Jest".to_string(),
+        ];
+        assert!(describe_jest(&mut nested, types, &custom).expect("describe"));
+        let shared = &nested.children[0].children[1];
+        assert_eq!(shared.name, "Shared");
+        assert_eq!(shared.children[0].name, "Testing");
+        assert_eq!(shared.children[0].children[0].name, "Jest");
+        assert_eq!(
+            shared.children[0].children[0].children[0].file_paths,
+            [types]
+        );
+
+        assert!(
+            !describe_jest(&mut sourcemap("src/a.luau", "Shared"), types, &default)
+                .expect("describe")
+        );
+        assert!(
+            !describe_jest(&mut sourcemap("src/a.spec.luau", "Jest"), types, &default)
+                .expect("describe")
+        );
         let mut package = sourcemap("Packages/_Index/x/a.spec.luau", "Shared");
-        assert!(!describe_jest(&mut package, types));
+        assert!(!describe_jest(&mut package, types, &default).expect("describe"));
     }
 
     #[test]
     fn configured_instance_has_to_be_a_module() {
         let mut place = place(vec![InstanceBuilder::new("Folder").with_name("Jest")]);
+        let default = default_path();
         let missing = Choice::Instance("ReplicatedStorage.Nope".to_string());
-        let err = install(&mut place, &missing).unwrap_err().to_string();
+        let err = install(&mut place, &missing, &default)
+            .unwrap_err()
+            .to_string();
         assert!(err.contains("no game.ReplicatedStorage.Nope"), "{err}");
         let folder = Choice::Instance("ReplicatedStorage.Jest".to_string());
-        let err = install(&mut place, &folder).unwrap_err().to_string();
+        let err = install(&mut place, &folder, &default)
+            .unwrap_err()
+            .to_string();
         assert!(err.contains("is a Folder"), "{err}");
-        let err = install(&mut place, &Choice::Auto).unwrap_err().to_string();
+        let err = install(&mut place, &Choice::Auto, &default)
+            .unwrap_err()
+            .to_string();
         assert!(err.contains("already has"), "{err}");
     }
 }

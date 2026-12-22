@@ -5,7 +5,7 @@ use std::path::{Path, PathBuf};
 use serde::Deserialize;
 use walkdir::WalkDir;
 
-use crate::config::LuauLspConfig;
+use crate::config::{LuauLspConfig, TestConfig};
 use crate::tools::luau_lsp::{resolved_fflags, resolved_ignores};
 
 const IGNORED_DIRS: &[&str] = &[
@@ -33,6 +33,8 @@ pub struct DiscoveredProject {
     pub luau_lsp_flags: Vec<String>,
     /// Ignore globs from the project's `[tools.luau_lsp]` settings and defaults.
     pub luau_lsp_ignore: Vec<String>,
+    /// Where the bundled Jest is injected in the DataModel, from `[test].jest_path`.
+    pub jest_path: Vec<String>,
 }
 
 #[derive(Debug, Default, Deserialize)]
@@ -40,6 +42,7 @@ pub struct DiscoveredProject {
 struct MinimalEviConfig {
     project: MinimalProjectConfig,
     tools: MinimalToolsConfig,
+    test: TestConfig,
 }
 
 #[derive(Debug, Default, Deserialize)]
@@ -122,6 +125,7 @@ fn detect_project_in_dir(dir: &Path) -> Option<DiscoveredProject> {
                     let mut project = build_project(dir, project_file, rel_sourcemap);
                     project.luau_lsp_flags = resolved_fflags(&parsed.tools.luau_lsp);
                     project.luau_lsp_ignore = resolved_ignores(&parsed.tools.luau_lsp);
+                    project.jest_path = parsed.test.jest_path;
                     return Some(project);
                 }
             }
@@ -195,6 +199,7 @@ fn build_project(dir: &Path, project_file: PathBuf, rel_sourcemap: PathBuf) -> D
         sourcemap_file_name,
         luau_lsp_flags: resolved_fflags(&default_luau),
         luau_lsp_ignore: resolved_ignores(&default_luau),
+        jest_path: crate::testing::jest::default_path(),
     }
 }
 
