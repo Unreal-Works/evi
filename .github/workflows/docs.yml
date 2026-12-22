@@ -23,8 +23,6 @@ jobs:
     steps:
       - uses: actions/checkout@v7
       - uses: jdx/mise-action@v5
-        with:
-          install_args: mdbook lefthook
       - uses: actions/configure-pages@v6
       - run: mdbook build docs
       - uses: actions/upload-pages-artifact@v5
