@@ -17,7 +17,7 @@ ROBLOX_API_KEY=your-key
 ```
 
 Without one, they print a link to Roblox's page for a new key, with the right
-permissions already chosen. Keep `.env` out of Git.
+permissions already chosen.
 
 ## Assets
 

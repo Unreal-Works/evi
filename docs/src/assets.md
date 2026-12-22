@@ -1,6 +1,6 @@
 # Assets
 
-Put images and sounds in `assets/` and use them right away. No upload, no API key:
+Put images and sounds in `assets/` and use them right away without uploading to Roblox:
 
 ```luau
 local assets = require(ReplicatedStorage.Shared.assets)
@@ -26,14 +26,14 @@ If evi can't find the content folder, set it in `evi.toml`:
 content = "path/to/content"
 ```
 
-Models and animations are the exception. Studio only loads those from Roblox, so their
-value is empty until they are uploaded, and evi says so.
+Studio only loads models and animations from Roblox, so their value is empty until
+they are uploaded.
 
 ## Building a place for players
 
 [`evi rbx sync`](rbx.md) puts your files on Roblox. `evi build` only uses assets that
-are there, and stops when one isn't.
-`evi build --local` makes a place that only you open.
+are on Roblox, and stops when one isn't. `evi build --local` bypasses that and builds
+the place just for you.
 
 evi can't stop you from publishing straight from Studio. If such a place has local
 files in it, the module prints a warning on the live server.
