@@ -23,10 +23,6 @@ for a new game:
 }
 ```
 
-The path is the same for everyone, on Windows too. evi makes that file each time you run
-it, and the file starts the evi that you used last. So if VS Code says that it does not
-exist, run `evi` once.
-
 When your projects have different versions of evi, run `evi` in the one you're going to
 work on, then run "Luau: Reload Language Server" in VS Code.
 
