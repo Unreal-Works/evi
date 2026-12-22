@@ -12,6 +12,7 @@ them.
 | [Install packages](packages.md) | `evi add`, `evi sync` | Wally |
 | [Format, lint and type-check](check.md) | `evi check` | StyLua, selene, luau-lsp |
 | [Run tests](test.md) | `evi test` | Jest Roblox |
+| [Put it on Roblox](rbx.md) | `evi rbx` | rblxsync |
 | [Help your editor](editor.md) | `evi lsp` | luau-lsp |
 
 The tools are part of evi, so there is nothing else to install for them. Only

@@ -31,7 +31,8 @@ value is empty until they are uploaded, and evi says so.
 
 ## Building a place for players
 
-`evi build` only uses assets that are on Roblox, and stops when one isn't.
+[`evi rbx sync`](rbx.md) puts your files on Roblox. `evi build` only uses assets that
+are there, and stops when one isn't.
 `evi build --local` makes a place that only you open.
 
 evi can't stop you from publishing straight from Studio. If such a place has local
@@ -50,12 +51,8 @@ output = "src/shared/assets.luau"
 [evi.toml](config.md#assets) lists the others, such as a module for each of several
 folders.
 
-## evi.lock
-
-`evi.lock` remembers which files are on Roblox, by their contents. Commit it. If a
-merge leaves both sides in it, evi keeps both.
+IDs are kept in [`evi.lock`](rbx.md#evilock).
 
 ## Coming from Asphalt
 
-Run `evi migrate` once. It moves the settings to `evi.toml` and the IDs to `evi.lock`,
-so nothing has to be uploaded again.
+See [Coming from Asphalt or rblxsync](rbx.md#coming-from-asphalt-or-rblxsync).

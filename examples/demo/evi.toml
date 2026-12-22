@@ -40,10 +40,6 @@ args = []
 enabled = true
 args = []
 
-[tools.asphalt]
-enabled = false
-args = []
-
 [tools.luau_lsp]
 enabled = true
 args = [

@@ -42,6 +42,9 @@ src_dirs = ["src", "lib"]
 `evi init --force` replaces an `evi.toml` that is already there. `--minimal` writes
 nothing but `evi.toml`.
 
+If the game is on Roblox already, [`evi rbx import`](rbx.md#a-game-that-exists-already)
+adds its passes, products and settings to `evi.toml`.
+
 evi also works without an `evi.toml`. It then uses the [defaults](config.md).
 
 ## Bring in a place

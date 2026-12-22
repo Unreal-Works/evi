@@ -4,8 +4,10 @@ mod commands;
 mod config;
 mod diagnostics;
 mod launch;
+mod lock;
 mod lsp;
 mod migrate;
+mod rbx;
 mod rojo_bridge;
 mod rustudio;
 mod studio;
@@ -18,7 +20,7 @@ use std::process::ExitCode;
 use anyhow::Result;
 use tracing_subscriber::EnvFilter;
 
-use crate::cli::{Cli, Command, ToolName};
+use crate::cli::{Cli, Command, RbxAction, ToolName};
 use crate::config::EviConfig;
 
 #[tokio::main]
@@ -53,11 +55,11 @@ async fn main() -> ExitCode {
 
 async fn run(cli: Cli) -> Result<()> {
     let (config, loaded_from) = EviConfig::load(cli.config.as_deref())?;
-    if let Some(path) = loaded_from {
+    if let Some(path) = &loaded_from {
         tracing::debug!(path = %path.display(), "loaded configuration");
     }
 
-    prepare_assets(&cli.command, &config)?;
+    prepare_modules(&cli.command, &config)?;
 
     match cli.command {
         Command::Migrate => migrate::run(),
@@ -87,6 +89,7 @@ async fn run(cli: Cli) -> Result<()> {
             if local {
                 build()
             } else {
+                rbx::module::warn_about_missing_ids(&config)?;
                 assets::with_uploaded_values(&config, build)
             }
         }
@@ -208,7 +211,27 @@ async fn run(cli: Cli) -> Result<()> {
                 commands::add(&config, &packages, dev, server, name.as_deref(), no_sync)
             }
         }
-        Command::Assets { action } => commands::assets(&config, &action).await,
+        Command::Rbx { action } => match action {
+            RbxAction::Check { env } => rbx::check(&config, env.as_deref()).await,
+            RbxAction::Sync {
+                env,
+                yes,
+                allow_paid_badges,
+            } => {
+                let options = rbx::SyncOptions {
+                    yes,
+                    allow_paid_badges,
+                };
+                rbx::sync(&config, env.as_deref(), options).await
+            }
+            RbxAction::Import { universe } => {
+                let path = loaded_from.unwrap_or_else(|| config::DEFAULT_CONFIG_FILE.into());
+                rbx::import(&config, &path, universe).await
+            }
+            RbxAction::Publish { places, env, yes } => {
+                rbx::publish(&config, env.as_deref(), &places, yes).await
+            }
+        },
         Command::Plugin { args } => commands::plugin(&config, &args),
         Command::Lsp { args } => commands::lsp(&config, &args),
         Command::Rustudio { args } => commands::rustudio(&config, &args),
@@ -216,9 +239,22 @@ async fn run(cli: Cli) -> Result<()> {
     }
 }
 
-/// Bring the asset modules up to date before a command that reads the game's
+/// Bring the generated modules up to date before a command that reads the game's
 /// source, so they never have to be made by hand or kept in Git.
-fn prepare_assets(command: &Command, config: &EviConfig) -> Result<()> {
+fn prepare_modules(command: &Command, config: &EviConfig) -> Result<()> {
+    if matches!(
+        command,
+        Command::Dev { .. }
+            | Command::Run { .. }
+            | Command::Test { .. }
+            | Command::Build { .. }
+            | Command::Sourcemap { .. }
+            | Command::Check { .. }
+            | Command::Analyze { .. }
+            | Command::Sync { .. }
+    ) {
+        rbx::module::refresh(config)?;
+    }
     match command {
         // These start the game, which then loads the files.
         Command::Dev { .. } | Command::Run { .. } | Command::Test { .. } => assets::install(config),
@@ -231,6 +267,9 @@ fn prepare_assets(command: &Command, config: &EviConfig) -> Result<()> {
             // The editor should start even when two assets have the same name.
             if let Err(err) = assets::refresh(config) {
                 tracing::error!("assets: {err:#}");
+            }
+            if let Err(err) = rbx::module::refresh(config) {
+                tracing::error!("[rbx]: {err:#}");
             }
             assets::watch(config, false);
             Ok(())

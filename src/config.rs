@@ -3,7 +3,7 @@ use std::fmt;
 use std::fs;
 use std::path::{Path, PathBuf};
 
-use anyhow::{Context, Result};
+use anyhow::{Context, Result, bail};
 use clap::ValueEnum;
 use serde::{Deserialize, Serialize};
 
@@ -303,11 +303,245 @@ pub enum AssetStyle {
 
 /// The game's side on Roblox.
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
-#[serde(default)]
+#[serde(default, deny_unknown_fields)]
 pub struct RbxConfig {
+    /// The game, also called an experience.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub universe: Option<u64>,
     /// Who owns the game, and so who its assets belong to.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub creator: Option<Creator>,
+    /// The Luau module with the IDs of everything below.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub output: Option<PathBuf>,
+    /// Who pays for badges past the free ones of the day: the owner of the game
+    /// unless this says otherwise.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub badge_payment_source: Option<CreatorType>,
+    #[serde(skip_serializing_if = "BTreeMap::is_empty")]
+    pub products: BTreeMap<String, ProductConfig>,
+    #[serde(skip_serializing_if = "BTreeMap::is_empty")]
+    pub passes: BTreeMap<String, PassConfig>,
+    #[serde(skip_serializing_if = "BTreeMap::is_empty")]
+    pub badges: BTreeMap<String, BadgeConfig>,
+    /// Settings of the game itself.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub game: Option<GameConfig>,
+    #[serde(skip_serializing_if = "BTreeMap::is_empty")]
+    pub places: BTreeMap<String, PlaceConfig>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub thumbnails: Option<ThumbnailsConfig>,
+    /// Goes in front of the name of the game and its places. Meant for copies.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub name_prefix: Option<String>,
+    /// Copies of the game, such as one for testing. Each has its own `universe`
+    /// and can replace any other setting.
+    #[serde(skip_serializing_if = "BTreeMap::is_empty")]
+    pub environments: BTreeMap<String, toml::Table>,
+}
+
+/// A developer product, which players can buy again and again.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct ProductConfig {
+    pub name: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub description: Option<String>,
+    pub price: u64,
+    /// An image file.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub icon: Option<PathBuf>,
+    /// Use this one on Roblox. Only needed when evi can't find it by its name.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub id: Option<u64>,
+}
+
+/// A game pass, which players buy once.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct PassConfig {
+    pub name: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub description: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub price: Option<u64>,
+    /// A new pass with a price goes on sale unless this is false.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub is_for_sale: Option<bool>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub icon: Option<PathBuf>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub id: Option<u64>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct BadgeConfig {
+    pub name: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub description: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub is_enabled: Option<bool>,
+    /// Roblox doesn't take a new badge without one.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub icon: Option<PathBuf>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub id: Option<u64>,
+}
+
+/// What isn't set here stays the way it is on Roblox.
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+#[serde(default, deny_unknown_fields)]
+pub struct GameConfig {
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub name: Option<String>,
+    /// A square image file.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub icon: Option<PathBuf>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub description: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub playable_devices: Option<Vec<Device>>,
+    /// Most players in one server.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub max_players: Option<u64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub private_server_cost: Option<PrivateServerCost>,
+}
+
+/// Pictures of the game. An empty list leaves them the way they are.
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+#[serde(default, deny_unknown_fields)]
+pub struct ThumbnailsConfig {
+    /// On the game's page, in this order.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub game_page: Vec<ThumbnailConfig>,
+    /// On Roblox's home page, where every player gets the one they are most
+    /// likely to press.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub home_page: Vec<PathBuf>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(untagged)]
+pub enum ThumbnailConfig {
+    Path(PathBuf),
+    Described { image: PathBuf, alt_text: String },
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum Device {
+    Computer,
+    Phone,
+    Tablet,
+    Console,
+    Vr,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(untagged)]
+pub enum PrivateServerCost {
+    /// In Robux, with 0 for free.
+    Robux(u64),
+    Word(PrivateServers),
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum PrivateServers {
+    Disabled,
+}
+
+/// A place besides the one that players start in.
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+#[serde(default, deny_unknown_fields)]
+pub struct PlaceConfig {
+    pub name: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub description: Option<String>,
+    /// Most players in one server.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub server_size: Option<u64>,
+    /// The Rojo project that `evi rbx publish` builds.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub project: Option<PathBuf>,
+    /// A place file to publish instead.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub file: Option<PathBuf>,
+    /// Make the place when the game doesn't have it. Roblox can't delete one.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub create: bool,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub id: Option<u64>,
+}
+
+impl RbxConfig {
+    /// The settings for one of the environments, or for the game itself.
+    pub fn environment(&self, name: Option<&str>) -> Result<Self> {
+        let Some(name) = name else {
+            return Ok(self.clone());
+        };
+        let Some(changes) = self.environments.get(name) else {
+            let known: Vec<_> = self.environments.keys().map(String::as_str).collect();
+            bail!(
+                "evi.toml has no [rbx.environments.{name}]{}",
+                match known.is_empty() {
+                    true => String::new(),
+                    false => format!(", only {}", known.join(", ")),
+                }
+            );
+        };
+
+        let mut base = self.clone();
+        base.environments.clear();
+        // These are about the game itself. A copy has others.
+        base.universe = None;
+        base.products.values_mut().for_each(|item| item.id = None);
+        base.passes.values_mut().for_each(|item| item.id = None);
+        base.badges.values_mut().for_each(|item| item.id = None);
+        base.places.values_mut().for_each(|item| item.id = None);
+        let mut table = toml::Table::try_from(&base).context("failed to copy [rbx]")?;
+        merge(&mut table, changes);
+        let mut environment: Self = table
+            .try_into()
+            .with_context(|| format!("failed to read [rbx.environments.{name}]"))?;
+
+        let Some(universe) = environment.universe else {
+            bail!("[rbx.environments.{name}] needs the universe of the copy");
+        };
+        // Testing on the real game is what environments are there to prevent.
+        let same = |other: &toml::Table| {
+            other.get("universe").and_then(toml::Value::as_integer) == Some(universe as i64)
+        };
+        let others = self.environments.iter().filter(|(other, _)| *other != name);
+        if self.universe == Some(universe) || others.map(|(_, other)| other).any(same) {
+            bail!("[rbx.environments.{name}] has the universe of another copy of the game");
+        }
+        if let Some(prefix) = environment.name_prefix.take() {
+            let game = environment
+                .game
+                .as_mut()
+                .and_then(|game| game.name.as_mut());
+            let places = environment.places.values_mut().map(|place| &mut place.name);
+            for name in places.chain(game) {
+                name.insert_str(0, &prefix);
+            }
+        }
+        Ok(environment)
+    }
+}
+
+/// Replace settings with those of an environment, table by table.
+fn merge(base: &mut toml::Table, changes: &toml::Table) {
+    for (key, change) in changes {
+        match (base.get_mut(key), change) {
+            (Some(toml::Value::Table(base)), toml::Value::Table(change)) => merge(base, change),
+            _ => {
+                base.insert(key.clone(), change.clone());
+            }
+        }
+    }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -340,7 +574,6 @@ pub struct ToolsConfig {
     pub rojo: ToolEntry,
     pub selene: ToolEntry,
     pub wally: ToolEntry,
-    pub asphalt: ToolEntry,
     pub luau_lsp: ToolEntry,
     pub stylua: ToolEntry,
 }
@@ -436,10 +669,6 @@ args = []
 enabled = true
 args = []
 
-[tools.asphalt]
-enabled = true
-args = []
-
 [tools.luau_lsp]
 enabled = true
 args = []
@@ -474,8 +703,9 @@ exclude = []
 path = "assets"
 output = "src/shared/assets.luau"
 
-# Who owns the game on Roblox. Assets are uploaded to them.
+# The game on Roblox, for `evi rbx`. Assets are uploaded to its creator.
 # [rbx]
+# universe = 0
 # creator = {{ type = "group", id = 0 }}
 "#
     )
@@ -539,6 +769,41 @@ mod tests {
         assert_eq!(inputs[0].path, "ui");
         let creator = parsed.rbx.creator.expect("creator");
         assert_eq!(creator.to_string(), "group:7");
+    }
+
+    #[test]
+    fn an_environment_replaces_only_what_it_has() {
+        let parsed: EviConfig = toml::from_str(
+            "[rbx]\nuniverse = 1\ncreator = { type = \"group\", id = 7 }\n\n\
+             [rbx.products.coins]\nname = \"Coins\"\nprice = 50\nid = 11\n\n\
+             [rbx.game]\nname = \"Mine\"\nprivate_server_cost = \"disabled\"\n\n\
+             [rbx.environments.dev]\nuniverse = 2\nproducts.coins.price = 1\n\
+             name_prefix = \"[dev] \"\ngame.private_server_cost = 0\n\n\
+             [rbx.environments.live]\nuniverse = 1\n\n\
+             [rbx.environments.typo]\nuniverse = 3\nproduct = 1\n\n\
+             [rbx.environments.empty]\n",
+        )
+        .expect("parse");
+        let rbx = &parsed.rbx;
+
+        assert_eq!(
+            rbx.environment(None).unwrap().products["coins"].id,
+            Some(11)
+        );
+        let dev = rbx.environment(Some("dev")).expect("dev");
+        assert_eq!(dev.universe, Some(2));
+        assert_eq!(dev.creator, rbx.creator);
+        assert_eq!(dev.products["coins"].name, "Coins");
+        assert_eq!(dev.products["coins"].price, 1);
+        assert_eq!(dev.products["coins"].id, None, "the ID is another game's");
+
+        let game = dev.game.expect("game");
+        assert_eq!(game.name.as_deref(), Some("[dev] Mine"));
+        assert_eq!(game.private_server_cost, Some(PrivateServerCost::Robux(0)));
+
+        for name in ["live", "typo", "empty", "missing"] {
+            assert!(rbx.environment(Some(name)).is_err(), "{name}");
+        }
     }
 
     #[test]

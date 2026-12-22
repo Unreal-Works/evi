@@ -128,11 +128,7 @@ fn write_luau(out: &mut String, folder: &BTreeMap<String, Node>, content: bool, 
     out.push_str("{\n");
     for (name, node) in folder {
         let indent = "\t".repeat(depth + 1);
-        let _ = if is_identifier(name) && !LUAU_KEYWORDS.contains(&name.as_str()) {
-            write!(out, "{indent}{name} = ")
-        } else {
-            write!(out, "{indent}[\"{}\"] = ", escape(name))
-        };
+        let _ = write!(out, "{indent}{} = ", luau_key(name));
         match node {
             Node::Folder(children) => write_luau(out, children, content, depth + 1),
             Node::Value { content: uri, .. } => {
@@ -177,23 +173,34 @@ fn write_typescript(
     out.push('}');
 }
 
+/// A name as the key in a Luau table.
+pub fn luau_key(name: &str) -> String {
+    if is_identifier(name) && !LUAU_KEYWORDS.contains(&name) {
+        name.to_string()
+    } else {
+        format!("[\"{}\"]", escape(name))
+    }
+}
+
 fn is_identifier(name: &str) -> bool {
     !name.starts_with(|c: char| c.is_ascii_digit())
         && !name.is_empty()
         && name.chars().all(|c| c.is_ascii_alphanumeric() || c == '_')
 }
 
-fn escape(text: &str) -> String {
+/// Escape text for a Luau or TypeScript string.
+pub fn escape(text: &str) -> String {
     text.replace('\\', "\\\\")
         .replace('"', "\\\"")
         .replace('\n', "\\n")
+        .replace('\r', "\\r")
 }
 
-pub fn check_output(path: &std::path::Path) -> Result<()> {
+pub fn check_output(section: &str, path: &std::path::Path) -> Result<()> {
     match path.extension().and_then(|ext| ext.to_str()) {
         Some("luau" | "lua") => Ok(()),
         _ => bail!(
-            "the output of [assets] has to be a .luau or .lua file, not {}",
+            "the output of {section} has to be a .luau or .lua file, not {}",
             path.display()
         ),
     }

@@ -1,4 +1,4 @@
-//! `evi migrate`: take over the settings and IDs of the tools that evi replaces.
+//! Asphalt's settings and asset IDs.
 
 use std::collections::BTreeMap;
 use std::fs;
@@ -6,12 +6,12 @@ use std::path::{Path, PathBuf};
 
 use anyhow::{Context, Result, bail};
 use serde::Deserialize;
-use toml_edit::{DocumentMut, InlineTable, Item, Table, value};
+use toml_edit::{DocumentMut, Item, Table, value};
 
-use crate::assets::lock::{LOCK_FILE, Lock};
+use super::{Moved, settings_and, slashes};
 use crate::assets::scan::{self, Source};
-use crate::commands;
-use crate::config::{Creator, DEFAULT_CONFIG_FILE};
+use crate::config::Creator;
+use crate::lock::Lock;
 
 pub const ASPHALT_CONFIG: &str = "asphalt.toml";
 const ASPHALT_LOCK: &str = "asphalt.lock.toml";
@@ -65,63 +65,22 @@ struct AsphaltLockEntry {
     asset_id: u64,
 }
 
-/// Read what Asphalt left in the current directory into evi.toml and evi.lock.
-pub fn run() -> Result<()> {
-    if !Path::new(ASPHALT_CONFIG).is_file() {
-        bail!("there is no {ASPHALT_CONFIG} here to take over");
-    }
-    let config_path = Path::new(DEFAULT_CONFIG_FILE);
-    let raw = fs::read_to_string(config_path).with_context(|| {
-        format!("failed to read {DEFAULT_CONFIG_FILE}, run `evi init` to make one")
-    })?;
-    let mut document: DocumentMut = raw
-        .parse()
-        .with_context(|| format!("failed to parse {DEFAULT_CONFIG_FILE}"))?;
-    if document.contains_key("assets") {
-        bail!("{DEFAULT_CONFIG_FILE} already has [assets], remove it to migrate again");
-    }
-
+/// Move what `asphalt.toml` and its lockfile have to evi's files.
+pub fn migrate(document: &mut DocumentMut, lock: &mut Lock) -> Result<Moved> {
     let raw = fs::read_to_string(ASPHALT_CONFIG)
         .with_context(|| format!("failed to read {ASPHALT_CONFIG}"))?;
     let asphalt: AsphaltConfig =
         toml::from_str(&raw).with_context(|| format!("failed to parse {ASPHALT_CONFIG}"))?;
-
-    // The lock comes first: if it can't be read, nothing has changed yet.
-    let mut lock = Lock::load(Path::new(LOCK_FILE))?;
-    let moved = take_over_lock(&asphalt, &mut lock)?;
-
-    describe_assets(&mut document, &asphalt);
-    fs::write(config_path, document.to_string())
-        .with_context(|| format!("failed to write {DEFAULT_CONFIG_FILE}"))?;
-    if moved > 0 {
-        lock.save(Path::new(LOCK_FILE))?;
-    }
-
-    tracing::info!("moved the settings of {ASPHALT_CONFIG} to [assets] in {DEFAULT_CONFIG_FILE}");
-    if moved > 0 {
-        tracing::info!("moved {moved} asset IDs to {LOCK_FILE}, commit it");
-    }
-    let old: Vec<_> = [ASPHALT_CONFIG, ASPHALT_LOCK]
-        .into_iter()
-        .filter(|path| Path::new(path).exists())
-        .collect();
-    tracing::info!(
-        "evi no longer reads {}, you can delete it",
-        old.join(" and ")
-    );
-    for output in outputs(&asphalt) {
-        commands::ignore_in_git(&output)?;
-        if Path::new(".git").exists() && output.exists() {
-            tracing::info!(
-                "evi writes {0} by itself now, take it out of Git with `git rm --cached {0}`",
-                slashes(&output)
-            );
-        }
-    }
-    Ok(())
+    let ids = take_over_lock(&asphalt, lock)?;
+    describe_assets(document, &asphalt);
+    Ok(Moved {
+        summary: format!("{} of {ASPHALT_CONFIG} to [assets]", settings_and(ids)),
+        old_files: vec![ASPHALT_CONFIG.into(), ASPHALT_LOCK.into()],
+        outputs: outputs(&asphalt),
+        notes: Vec::new(),
+    })
 }
 
-/// Copy Asphalt's IDs. Returns how many there were.
 fn take_over_lock(asphalt: &AsphaltConfig, lock: &mut Lock) -> Result<usize> {
     if !Path::new(ASPHALT_LOCK).is_file() {
         return Ok(0);
@@ -132,7 +91,8 @@ fn take_over_lock(asphalt: &AsphaltConfig, lock: &mut Lock) -> Result<usize> {
         toml::from_str(&raw).with_context(|| format!("failed to parse {ASPHALT_LOCK}"))?;
     if old.version != Some(2) {
         bail!(
-            "{ASPHALT_LOCK} is from an older Asphalt, run `evi tool asphalt migrate-lockfile` first"
+            "{ASPHALT_LOCK} is from an older Asphalt, run `asphalt migrate-lockfile` with Asphalt 2 \
+             first"
         );
     }
 
@@ -213,35 +173,8 @@ fn describe_assets(document: &mut DocumentMut, asphalt: &AsphaltConfig) {
         }
         assets["inputs"] = Item::Table(inputs);
     }
-    // Comments at the end of the file stay above the new sections.
-    let trailing = document.trailing().as_str().unwrap_or_default().trim();
-    let prefix = if trailing.is_empty() {
-        "\n".to_string()
-    } else {
-        format!("\n{trailing}\n\n")
-    };
-    document.set_trailing("");
-    assets.decor_mut().set_prefix(prefix);
-    document["assets"] = Item::Table(assets);
-
-    let has_creator = document
-        .get("rbx")
-        .and_then(Item::as_table_like)
-        .is_some_and(|rbx| rbx.contains_key("creator"));
-    // An ID of 0 is only a placeholder.
-    if !has_creator && asphalt.creator.id != 0 {
-        let mut creator = InlineTable::new();
-        let owner = asphalt.creator.to_string();
-        let kind = owner.split(':').next().unwrap_or_default();
-        creator.insert("type", kind.into());
-        creator.insert("id", (asphalt.creator.id as i64).into());
-        if !document.contains_key("rbx") {
-            let mut rbx = Table::new();
-            rbx.decor_mut().set_prefix("\n");
-            document["rbx"] = Item::Table(rbx);
-        }
-        document["rbx"]["creator"] = value(creator);
-    }
+    super::append(document, "assets", assets);
+    super::set_creator(document, asphalt.creator);
 }
 
 fn existing(input: &AsphaltInput) -> Table {
@@ -269,10 +202,6 @@ fn outputs(asphalt: &AsphaltConfig) -> Vec<PathBuf> {
         .iter()
         .map(|(name, input)| output(name, input))
         .collect()
-}
-
-fn slashes(path: &Path) -> String {
-    path.display().to_string().replace('\\', "/")
 }
 
 #[cfg(test)]

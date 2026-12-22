@@ -6,7 +6,7 @@ use std::sync::Arc;
 use anyhow::{Context, Result, bail};
 
 use crate::assets;
-use crate::cli::{AssetsAction, ToolName};
+use crate::cli::ToolName;
 use crate::config::{
     ASSETS_TEMPLATE_START, AssetsConfig, DEFAULT_CONFIG_FILE, EviConfig, ToolEntry,
     render_default_toml,
@@ -53,10 +53,11 @@ pub fn init(force: bool, minimal: bool) -> Result<()> {
     if !minimal && detected_project.is_none() {
         scaffold_starter_project(&cwd_name)?;
     }
-    if has_asphalt {
-        migrate::run()?;
-    } else {
+    if !has_asphalt {
         ignore_in_git(&AssetsConfig::default().output)?;
+    }
+    if migrate::is_needed() {
+        migrate::run()?;
     }
 
     Ok(())
@@ -771,29 +772,6 @@ pub fn lock(
         bail!("tool 'wally' is disabled in evi.toml");
     }
     tools::wally::lock(upgrade, upgrade_packages, check)
-}
-
-pub async fn assets(config: &EviConfig, action: &AssetsAction) -> Result<()> {
-    match action {
-        AssetsAction::Sync { args } => {
-            let mut full_args = vec!["sync".to_string()];
-            full_args.extend_from_slice(args);
-            if tools::run_override_if_configured(
-                ToolKind::Asphalt,
-                &config.tools.asphalt,
-                &full_args,
-            )? {
-                return Ok(());
-            }
-            tools::asphalt::sync(&config.tools.asphalt, args).await
-        }
-        AssetsAction::Raw { args } => {
-            if tools::run_override_if_configured(ToolKind::Asphalt, &config.tools.asphalt, args)? {
-                return Ok(());
-            }
-            tools::asphalt::raw(&config.tools.asphalt, args).await
-        }
-    }
 }
 
 pub fn plugin(config: &EviConfig, args: &[String]) -> Result<()> {

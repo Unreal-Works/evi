@@ -5,8 +5,8 @@ with a `#` in front have no default.
 
 evi reads `evi.toml` from the folder that you run it in. `--config` picks another file.
 Paths in it start from the folder that you run evi in. evi stops at a setting
-that it doesn't know under `[assets]`. Anywhere else it says nothing, so check the
-spelling if one has no effect.
+that it doesn't know under `[assets]` and `[rbx]`. Anywhere else it says nothing, so
+check the spelling if one has no effect.
 
 ## Project
 
@@ -119,10 +119,92 @@ output = "src/shared/sounds.luau"
 
 ## Roblox
 
+What [`evi rbx`](rbx.md) needs to know:
+
 ```toml
 [rbx]
+# The game, from its address in the Creator Hub
+# universe = 1234567890
+
 # Who owns the game, and so its assets: a "group" or a "user"
 # creator = { type = "group", id = 1234567 }
+
+# The module that evi writes, with the IDs of everything below
+# output = "src/shared/shop.luau"
+
+# Who pays for badges past the free ones, instead of the owner: "group" or "user"
+# badge_payment_source = "user"
+```
+
+Passes, products and badges have a section each, with a name of your own in it, such as
+`shard_pouch`. Only the settings without a `#` are required. What you leave out stays
+the way it is on Roblox.
+
+```toml
+[rbx.products.shard_pouch]
+name = "Shard Pouch"
+price = 49
+# description = "A handful of shards."
+# icon = "icons/pouch.svg"
+# id = 1234567890              # which one it is on Roblox, if evi can't tell
+
+[rbx.passes.vip]
+name = "VIP"
+# price = 199
+# is_for_sale = true           # the default for a new pass with a price
+# description = "A golden name."
+# icon = "icons/vip.png"
+# id = 1234567890
+
+[rbx.badges.first_win]
+name = "First Win"
+# icon = "icons/win.png"       # required for a new badge
+# is_enabled = true
+# description = "Win a game."
+# id = 1234567890
+```
+
+The game itself, where everything is optional:
+
+```toml
+[rbx.game]
+# name = "Shard Miner"
+# description = "Dig, sell, repeat."
+# icon = "store/icon.png"
+# playable_devices = ["computer", "phone", "tablet", "console", "vr"]
+# max_players = 12
+# private_server_cost = 100    # in Robux, 0 for free, or "disabled"
+```
+
+Its pictures. The ones on the game page can have a text for people who can't see them:
+
+```toml
+[rbx.thumbnails]
+# game_page = [{ image = "store/cave.png", alt_text = "A cave" }, "store/shop.png"]
+# home_page = ["store/a.png", "store/b.png"]
+```
+
+Its other places, each with a name of your own:
+
+```toml
+[rbx.places.lobby]
+name = "Lobby"
+# description = "Wait for a round."
+# server_size = 40
+# project = "lobby.project.json"   # what evi rbx publish builds
+# file = "lobby.rbxl"              # or a place file to publish instead
+# create = false                   # true makes the place if the game doesn't have it
+# id = 1234567890
+```
+
+A copy of the game has a `universe` of its own, and anything else under `[rbx]` that is
+different there:
+
+```toml
+[rbx.environments.dev]
+universe = 9876543210
+# name_prefix = "[dev] "       # in front of the name of the game and its places
+products.shard_pouch.price = 1
 ```
 
 ## Checks
@@ -185,7 +267,7 @@ args = []
 ## Tools
 
 There is one section for each tool in evi: `tools.rojo`, `tools.selene`, `tools.wally`,
-`tools.asphalt`, `tools.luau_lsp` and `tools.stylua`.
+`tools.luau_lsp` and `tools.stylua`.
 
 ```toml
 [tools.rojo]

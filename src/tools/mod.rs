@@ -1,4 +1,3 @@
-pub mod asphalt;
 pub mod luau_lsp;
 pub mod rojo;
 pub mod selene;
@@ -40,7 +39,6 @@ pub enum ToolKind {
     Rojo,
     Selene,
     Wally,
-    Asphalt,
     LuauLsp,
     Stylua,
 }
@@ -51,7 +49,6 @@ impl ToolKind {
             ToolName::Rojo => ToolKind::Rojo,
             ToolName::Selene => ToolKind::Selene,
             ToolName::Wally => ToolKind::Wally,
-            ToolName::Asphalt => ToolKind::Asphalt,
             ToolName::LuauLsp => ToolKind::LuauLsp,
             ToolName::Stylua => ToolKind::Stylua,
         }
@@ -62,7 +59,6 @@ impl ToolKind {
             ToolKind::Rojo => "rojo",
             ToolKind::Selene => "selene",
             ToolKind::Wally => "wally",
-            ToolKind::Asphalt => "asphalt",
             ToolKind::LuauLsp => "luau-lsp",
             ToolKind::Stylua => "stylua",
         }
@@ -73,7 +69,6 @@ impl ToolKind {
             ToolKind::Rojo => &tools.rojo,
             ToolKind::Selene => &tools.selene,
             ToolKind::Wally => &tools.wally,
-            ToolKind::Asphalt => &tools.asphalt,
             ToolKind::LuauLsp => &tools.luau_lsp,
             ToolKind::Stylua => &tools.stylua,
         }
@@ -134,7 +129,6 @@ pub async fn run_tool(kind: ToolKind, entry: &ToolEntry, args: &[String]) -> Res
         ToolKind::Rojo => rojo::run_raw(entry, args),
         ToolKind::Selene => selene::run_raw(entry, args),
         ToolKind::Wally => wally::run_raw(entry, args),
-        ToolKind::Asphalt => asphalt::raw(entry, args).await,
         ToolKind::LuauLsp => luau_lsp::run_raw(entry, args),
         ToolKind::Stylua => stylua::run_raw(entry, args),
     }

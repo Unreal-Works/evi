@@ -8,23 +8,26 @@
 //! Asphalt prepares the images. The rest is evi's own, so that Asphalt's
 //! configuration and lockfile stay out of the way.
 
-mod codegen;
+pub mod codegen;
 mod content;
-pub mod lock;
 pub mod scan;
+pub mod upload;
 mod watch;
 
 use std::fs;
 use std::path::Path;
+use std::sync::Mutex;
+use std::sync::atomic::{AtomicUsize, Ordering};
+use std::thread;
 
 use anyhow::{Context, Result, bail};
 
 use crate::config::{AssetInput, AssetsConfig, EviConfig};
+use crate::lock::{LOCK_FILE, Lock};
 use crate::studio;
 use crate::tools::stylua::StyluaRunner;
 use codegen::Module;
 use content::LocalCopy;
-use lock::{LOCK_FILE, Lock};
 use scan::{AssetFile, Source};
 
 pub use watch::watch;
@@ -68,7 +71,7 @@ impl<'a> Assets<'a> {
             .inputs()
             .into_iter()
             .map(|settings| {
-                codegen::check_output(&settings.output)?;
+                codegen::check_output("[assets]", &settings.output)?;
                 let source = Source::parse(&settings.path)?;
                 let files = source
                     .files()
@@ -115,7 +118,6 @@ impl<'a> Assets<'a> {
             extensions: self.settings.extensions,
             content: self.settings.content,
         };
-        let mut stylua = StyluaRunner::default();
 
         for input in &self.inputs {
             let output = &input.settings.output;
@@ -147,16 +149,8 @@ impl<'a> Assets<'a> {
                 module.insert(&options, name, format!("rbxassetid://{id}"))?;
             }
 
-            let mut luau = module.to_luau(&options, has_local);
-            if self.config.tools.stylua.enabled {
-                // `evi check` would otherwise complain about evi's own file.
-                match stylua.format_text(output, &luau, None) {
-                    Ok(Some(formatted)) => luau = formatted,
-                    Ok(None) => {}
-                    Err(err) => tracing::debug!("{err:#}"),
-                }
-            }
-            write_if_changed(output, &luau)?;
+            let luau = module.to_luau(&options, has_local);
+            write_module(self.config, output, luau)?;
             if self.settings.typescript {
                 write_if_changed(
                     &output.with_extension("d.ts"),
@@ -222,8 +216,8 @@ pub fn with_uploaded_values(config: &EviConfig, build: impl FnOnce() -> Result<(
     let missing: Vec<_> = local.into_iter().chain(unusable).collect();
     if !missing.is_empty() {
         bail!(
-            "{} not on Roblox yet:\n{}\nPlayers can't load files from your computer. To build a \
-             place that only you open, use `evi build --local`.",
+            "{} not on Roblox yet:\n{}\nPlayers can't load files from your computer, so run `evi rbx \
+             sync` first. To build a place that only you open, use `evi build --local`.",
             if missing.len() == 1 {
                 "1 asset is".to_string()
             } else {
@@ -239,16 +233,73 @@ pub fn with_uploaded_values(config: &EviConfig, build: impl FnOnce() -> Result<(
     result.and(restored)
 }
 
+/// Read an image that belongs to something else than the game's code, such as
+/// the icon of a product. Returns the hash of the file and a PNG for Roblox.
+pub fn read_image(path: &Path) -> Result<(String, Vec<u8>)> {
+    let file = AssetFile::read(path, path.to_path_buf())?;
+    if !file.is_image() {
+        bail!("it isn't an image");
+    }
+    let fonts = content::fonts_for([&file]);
+    let image = content::prepare(&file, true, &fonts)?;
+    Ok((file.hash, image.data.to_vec()))
+}
+
 fn list(files: &[&AssetFile]) -> String {
-    let mut lines: Vec<String> = files
-        .iter()
-        .take(MAX_LISTED)
-        .map(|file| format!("  {}", file.path.display()))
-        .collect();
-    if files.len() > MAX_LISTED {
-        lines.push(format!("  and {} more", files.len() - MAX_LISTED));
+    list_lines(
+        files
+            .iter()
+            .map(|file| format!("  {}", file.path.display()))
+            .collect(),
+    )
+}
+
+/// Join lines, and only count the ones that would fill the terminal.
+fn list_lines(mut lines: Vec<String>) -> String {
+    if lines.len() > MAX_LISTED {
+        let rest = lines.len() - MAX_LISTED;
+        lines.truncate(MAX_LISTED);
+        lines.push(format!("  and {rest} more"));
     }
     lines.join("\n")
+}
+
+/// Do `work` for every item on all cores. The results are in the same order.
+fn in_parallel<T: Sync, R: Send>(items: &[T], work: impl Fn(&T) -> R + Sync) -> Vec<R> {
+    let next = AtomicUsize::new(0);
+    let results: Vec<Mutex<Option<R>>> = items.iter().map(|_| Mutex::new(None)).collect();
+    let workers = thread::available_parallelism().map_or(1, |count| count.get());
+    thread::scope(|scope| {
+        for _ in 0..workers.min(items.len()) {
+            scope.spawn(|| {
+                loop {
+                    let index = next.fetch_add(1, Ordering::Relaxed);
+                    let Some(item) = items.get(index) else {
+                        break;
+                    };
+                    *results[index].lock().unwrap() = Some(work(item));
+                }
+            });
+        }
+    });
+    results
+        .into_iter()
+        .map(|result| result.into_inner().unwrap().expect("every item was done"))
+        .collect()
+}
+
+/// Write a generated Luau module in the project's own style, or `evi check`
+/// would complain about it.
+pub fn write_module(config: &EviConfig, output: &Path, luau: String) -> Result<()> {
+    let mut luau = luau;
+    if config.tools.stylua.enabled {
+        match StyluaRunner::default().format_text(output, &luau, None) {
+            Ok(Some(formatted)) => luau = formatted,
+            Ok(None) => {}
+            Err(err) => tracing::debug!("{err:#}"),
+        }
+    }
+    write_if_changed(output, &luau)
 }
 
 /// Leave an unchanged file alone, so that Rojo and editors don't reload it.

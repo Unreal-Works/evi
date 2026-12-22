@@ -8,9 +8,9 @@ pub mod coverage;
 mod highlight;
 pub mod jest;
 mod output;
-mod place;
+pub mod place;
 mod results;
-mod style;
+pub mod style;
 
 use std::fs;
 use std::io::{self, Write as _};

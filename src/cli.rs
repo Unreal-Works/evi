@@ -38,7 +38,12 @@ const COMMAND_SECTIONS: &[CommandSection] = &[
     CommandSection {
         title: "packaging",
         color: AnsiColor::Yellow,
-        commands: &["add", "remove", "sync", "lock", "assets"],
+        commands: &["add", "remove", "sync", "lock"],
+    },
+    CommandSection {
+        title: "roblox",
+        color: AnsiColor::Blue,
+        commands: &["rbx"],
     },
     CommandSection {
         title: "tooling",
@@ -202,7 +207,7 @@ pub enum Command {
         minimal: bool,
     },
 
-    /// Move the settings and asset IDs of Asphalt into evi.toml and evi.lock.
+    /// Move the settings and IDs of Asphalt and rblxsync into evi.toml and evi.lock.
     Migrate,
 
     /// Start the development server and optionally sets up Roblox Studio
@@ -488,10 +493,10 @@ pub enum Command {
         locked: bool,
     },
 
-    /// Manage and sync assets.
-    Assets {
+    /// Compare the project with Roblox and bring Roblox up to date.
+    Rbx {
         #[command(subcommand)]
-        action: AssetsAction,
+        action: RbxAction,
     },
 
     /// Manage the Roblox Studio companion plugin for this tool.
@@ -528,19 +533,50 @@ pub enum Command {
 }
 
 #[derive(Debug, Subcommand)]
-pub enum AssetsAction {
-    /// Sync assets using the configured project settings.
-    Sync {
-        /// Extra arguments forwarded directly to the underlying asset tool.
-        #[arg(last = true)]
-        args: Vec<String>,
+pub enum RbxAction {
+    /// Show what a sync would change on Roblox. Fails when there is something.
+    Check {
+        /// The copy of the game from [rbx.environments] in evi.toml.
+        #[arg(long)]
+        env: Option<String>,
     },
 
-    /// Forward arbitrary arguments to the underlying asset tool.
-    Raw {
-        /// Arguments passed straight through to the underlying asset tool.
-        #[arg(trailing_var_arg = true, allow_hyphen_values = true)]
-        args: Vec<String>,
+    /// Show what is different, ask, and then change it on Roblox.
+    Sync {
+        /// The copy of the game from [rbx.environments] in evi.toml.
+        #[arg(long)]
+        env: Option<String>,
+
+        /// Don't ask before changing anything.
+        #[arg(long, short)]
+        yes: bool,
+
+        /// Pay 100 Robux for each badge past the 5 that are free every day.
+        #[arg(long)]
+        allow_paid_badges: bool,
+    },
+
+    /// Add what the game already has on Roblox to evi.toml.
+    Import {
+        /// The game, from its address in the Creator Hub. Only needed when
+        /// evi.toml has no universe yet.
+        #[arg(long)]
+        universe: Option<u64>,
+    },
+
+    /// Build the game and publish it, with only uploaded assets in it.
+    Publish {
+        /// Places from [rbx.places] in evi.toml, or "start" for the main one.
+        /// All of them by default.
+        places: Vec<String>,
+
+        /// The copy of the game from [rbx.environments] in evi.toml.
+        #[arg(long)]
+        env: Option<String>,
+
+        /// Don't ask before publishing.
+        #[arg(long, short)]
+        yes: bool,
     },
 }
 
@@ -549,7 +585,6 @@ pub enum ToolName {
     Rojo,
     Selene,
     Wally,
-    Asphalt,
     LuauLsp,
     Stylua,
 }
@@ -598,6 +633,19 @@ mod tests {
                     section.contains(&format!("`--{flag}")),
                     "docs/src/commands.md needs --{flag} of `evi {name}`"
                 );
+            }
+            for action in sub.get_subcommands() {
+                let name = format!("{name} {}", action.get_name());
+                let (_, rest) = section
+                    .split_once(&format!("\n### evi {name}\n"))
+                    .unwrap_or_else(|| panic!("docs/src/commands.md needs `evi {name}`"));
+                let section = rest.split("\n### ").next().unwrap_or(rest);
+                for flag in action.get_arguments().filter_map(|arg| arg.get_long()) {
+                    assert!(
+                        section.contains(&format!("`--{flag}")),
+                        "docs/src/commands.md needs --{flag} of `evi {name}`"
+                    );
+                }
             }
         }
     }

@@ -7,13 +7,13 @@
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
-use std::sync::atomic::{AtomicUsize, Ordering};
-use std::thread;
 use std::time::{Duration, SystemTime};
 
 use anyhow::{Context, Result};
+use asphalt::asset::Asset;
 use resvg::usvg::fontdb;
 
+use super::in_parallel;
 use super::scan::AssetFile;
 
 /// Folder inside the content folder that belongs to evi.
@@ -42,18 +42,17 @@ impl LocalCopy<'_> {
             extension => format!("{hash}-raw.{extension}"),
         }
     }
+}
 
-    /// The file as Roblox would get it: SVGs drawn, transparent edges filled.
-    fn prepare(&self, fonts: &Arc<fontdb::Database>) -> Result<Vec<u8>> {
-        let data = fs::read(&self.file.path)?;
-        if !self.file.is_image() {
-            return Ok(data);
-        }
-        let name = format!("asset.{}", self.file.extension);
-        let mut asset = asphalt::asset::Asset::new(name.into(), data.into())?;
-        asset.process(fonts.clone(), self.bleed)?;
-        Ok(asset.data.to_vec())
+/// Get a file ready for Roblox: SVGs are drawn and transparent edges filled.
+pub fn prepare(file: &AssetFile, bleed: bool, fonts: &Arc<fontdb::Database>) -> Result<Asset> {
+    let data = fs::read(&file.path)?;
+    let name = format!("asset.{}", file.extension);
+    let mut asset = Asset::new(name.into(), data.into())?;
+    if file.is_image() {
+        asset.process(fonts.clone(), bleed)?;
     }
+    Ok(asset)
 }
 
 /// Make sure that every content folder has all copies. Returns how many files
@@ -88,32 +87,22 @@ pub fn install(copies: &[LocalCopy], content_dirs: &[PathBuf]) -> usize {
         return 0;
     }
 
-    let fonts = Arc::new(fonts_for(&missing));
-    let next = AtomicUsize::new(0);
-    let written = AtomicUsize::new(0);
-    let workers = thread::available_parallelism().map_or(1, |count| count.get());
-    thread::scope(|scope| {
-        for _ in 0..workers.min(missing.len()) {
-            scope.spawn(|| {
-                while let Some((copy, targets)) = missing.get(next.fetch_add(1, Ordering::Relaxed))
-                {
-                    match write_copy(copy, targets, &fonts) {
-                        Ok(()) => {
-                            written.fetch_add(1, Ordering::Relaxed);
-                        }
-                        Err(err) => {
-                            tracing::warn!("can't use {}: {err:#}", copy.file.path.display());
-                        }
-                    }
-                }
-            });
+    let fonts = fonts_for(missing.iter().map(|(copy, _)| copy.file));
+    in_parallel(&missing, |(copy, targets)| {
+        match write_copy(copy, targets, &fonts) {
+            Ok(()) => 1,
+            Err(err) => {
+                tracing::warn!("can't use {}: {err:#}", copy.file.path.display());
+                0
+            }
         }
-    });
-    written.into_inner()
+    })
+    .into_iter()
+    .sum()
 }
 
 fn write_copy(copy: &LocalCopy, targets: &[PathBuf], fonts: &Arc<fontdb::Database>) -> Result<()> {
-    let data = copy.prepare(fonts)?;
+    let data = prepare(copy.file, copy.bleed, fonts)?.data;
     for target in targets {
         // Studio must never load half a file.
         let partial = target.with_extension(format!("{}.part", std::process::id()));
@@ -168,15 +157,14 @@ fn age(meta: &fs::Metadata) -> Option<Duration> {
 
 /// Loading the system's fonts takes a while, so only do it for drawings that
 /// have text in them.
-fn fonts_for(copies: &[(&LocalCopy, Vec<PathBuf>)]) -> fontdb::Database {
+pub fn fonts_for<'a>(files: impl IntoIterator<Item = &'a AssetFile>) -> Arc<fontdb::Database> {
     let mut fonts = fontdb::Database::new();
-    let has_text = copies.iter().any(|(copy, _)| {
-        copy.file.extension == "svg"
-            && fs::read(&copy.file.path)
-                .is_ok_and(|data| data.windows(5).any(|bytes| bytes == b"<text"))
+    let has_text = files.into_iter().any(|file| {
+        file.extension == "svg"
+            && fs::read(&file.path).is_ok_and(|data| data.windows(5).any(|bytes| bytes == b"<text"))
     });
     if has_text {
         fonts.load_system_fonts();
     }
-    fonts
+    Arc::new(fonts)
 }

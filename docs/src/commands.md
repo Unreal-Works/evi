@@ -18,8 +18,8 @@ Make `evi.toml` and a small game to start from. See [Start a project](start.md).
 
 ## evi migrate
 
-Move the settings and IDs of Asphalt into `evi.toml` and `evi.lock`. See
-[Coming from Asphalt](assets.md#coming-from-asphalt).
+Move the settings and IDs of Asphalt and rblxsync into `evi.toml` and `evi.lock`. See
+[Coming from Asphalt or rblxsync](rbx.md#coming-from-asphalt-or-rblxsync).
 
 ## evi dev
 
@@ -142,10 +142,39 @@ Update `wally.lock` without installing anything.
 - `-P`, `--upgrade-package <PACKAGE>`: allow newer versions of this one.
 - `--check`: only check that it is up to date.
 
-## evi assets
+## evi rbx
 
-Upload assets with Asphalt: `evi assets sync`, or `evi assets raw <ARGS>` for its other
-commands.
+Bring Roblox up to date with the project. See [Roblox](rbx.md).
+
+### evi rbx check
+
+Show what a sync would change. Fails when there is something.
+
+- `--env <ENV>`: do it for [a copy of the game](rbx.md#a-copy-of-the-game-for-testing).
+
+### evi rbx sync
+
+Show what is different, ask, and change it on Roblox.
+
+- `--env <ENV>`: do it for [a copy of the game](rbx.md#a-copy-of-the-game-for-testing).
+- `-y`, `--yes`: don't ask.
+- `--allow-paid-badges`: pay 100 Robux for each badge past the 5 free ones of the day.
+
+### evi rbx import
+
+Add what a game already has on Roblox to `evi.toml`. See
+[A game that exists already](rbx.md#a-game-that-exists-already).
+
+- `--universe <UNIVERSE>`: the game, if `evi.toml` has no `rbx.universe` yet.
+
+### evi rbx publish
+
+Build the game and publish it: `evi rbx publish [PLACES]`. A place is its name under
+`[rbx.places]`, or `start` for the main one. Without any, it publishes the main place
+and those with a `project` or `file`. See [Publishing](rbx.md#publishing).
+
+- `--env <ENV>`: do it for [a copy of the game](rbx.md#a-copy-of-the-game-for-testing).
+- `-y`, `--yes`: don't ask.
 
 ## evi plugin
 
@@ -158,8 +187,7 @@ Start the language server for [your editor](editor.md).
 ## evi tool
 
 Run a tool in evi directly: `evi tool rojo fmt-project`. The tools are `rojo`, `selene`,
-`wally`, `asphalt`, `luau-lsp` and `stylua`. `evi tool rojo -- --help` shows what one
-can do.
+`wally`, `luau-lsp` and `stylua`. `evi tool rojo -- --help` shows what one can do.
 
 ## evi rustudio
 

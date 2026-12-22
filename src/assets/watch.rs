@@ -7,10 +7,10 @@ use std::thread;
 use std::time::Duration;
 
 use super::content;
-use super::lock::LOCK_FILE;
 use super::scan::Source;
 use super::{Assets, working_values};
 use crate::config::EviConfig;
+use crate::lock::LOCK_FILE;
 use crate::studio;
 
 /// Looking at the files is cheap, and unlike file events it also works for a

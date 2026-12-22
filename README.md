@@ -45,4 +45,5 @@ Licensed under the [Mozilla Public License Version 2.0](LICENSE).
 
 evi bundles Jest Roblox (MIT, [notices](vendor/jest-roblox/LICENSES)), and its
 coverage is ported from [jest-roblox-cli](https://github.com/christopher-buss/jest-roblox-cli)
-(MIT, [notice](src/testing/coverage/LICENSE-jest-roblox-cli)).
+(MIT, [notice](src/testing/coverage/LICENSE-jest-roblox-cli)). `evi rbx` is based on
+[rblxsync](https://github.com/dig1t/rblxsync) (MIT, [notice](licenses/rblxsync.txt)).
