@@ -1,0 +1,281 @@
+mod assets;
+mod cli;
+mod commands;
+mod config;
+mod diagnostics;
+mod launch;
+mod lsp;
+mod migrate;
+mod rojo_bridge;
+mod rustudio;
+mod studio;
+mod testing;
+mod tools;
+
+use std::io::{self, IsTerminal, Write};
+use std::process::ExitCode;
+
+use anyhow::Result;
+use tracing_subscriber::EnvFilter;
+
+use crate::cli::{Cli, Command, ToolName};
+use crate::config::EviConfig;
+
+#[tokio::main]
+async fn main() -> ExitCode {
+    let cli = cli::parse();
+    let use_stderr = matches!(
+        cli.command,
+        Command::Lsp { .. }
+            | Command::Tool {
+                name: ToolName::LuauLsp,
+                ..
+            }
+    );
+    init_tracing(cli.verbose, use_stderr);
+
+    match run(cli).await {
+        Ok(()) => ExitCode::SUCCESS,
+        Err(err) => {
+            if let Some(exit) = err.downcast_ref::<tools::ToolExitError>() {
+                tracing::debug!(
+                    tool = exit.tool,
+                    code = exit.code,
+                    "tool exited with non-zero status"
+                );
+                return exit.exit_code();
+            }
+            tracing::error!("{err:#}");
+            ExitCode::FAILURE
+        }
+    }
+}
+
+async fn run(cli: Cli) -> Result<()> {
+    let (config, loaded_from) = EviConfig::load(cli.config.as_deref())?;
+    if let Some(path) = loaded_from {
+        tracing::debug!(path = %path.display(), "loaded configuration");
+    }
+
+    prepare_assets(&cli.command, &config)?;
+
+    match cli.command {
+        Command::Migrate => migrate::run(),
+        Command::Init { force, minimal } => commands::init(force, minimal),
+        Command::Dev {
+            port,
+            no_syncback,
+            open,
+            no_open,
+        } => {
+            let open_override = if open {
+                Some(true)
+            } else if no_open {
+                Some(false)
+            } else {
+                None
+            };
+            commands::dev(&config, port, no_syncback, open_override).await
+        }
+        Command::Build {
+            project,
+            output,
+            local,
+            args,
+        } => {
+            let build = || commands::build(&config, project.as_deref(), output.as_deref(), &args);
+            if local {
+                build()
+            } else {
+                assets::with_uploaded_values(&config, build)
+            }
+        }
+        Command::Sourcemap {
+            project,
+            output,
+            watch,
+            args,
+        } => commands::sourcemap(&config, project.as_deref(), output.as_deref(), watch, &args),
+        Command::Syncback {
+            input,
+            project,
+            dry_run,
+            args,
+        } => commands::syncback(&config, project.as_deref(), &input, dry_run, &args),
+        Command::Run {
+            script,
+            client,
+            place,
+            project,
+            timeout,
+            render,
+        } => commands::run(
+            &config,
+            commands::RunArgs {
+                script,
+                client,
+                place,
+                project,
+                timeout,
+                render,
+                verbose: cli.verbose,
+            },
+        ),
+        Command::Test {
+            filters,
+            test_name_pattern,
+            coverage,
+            no_coverage,
+            coverage_directory,
+            coverage_reporters,
+            update_snapshot,
+            ci,
+            pass_with_no_tests,
+            jest,
+            run_scripts,
+            project,
+            timeout,
+        } => {
+            let mut config = config;
+            let settings = &mut config.test;
+            settings.coverage.enabled = (settings.coverage.enabled || coverage) && !no_coverage;
+            if let Some(directory) = coverage_directory {
+                settings.coverage.directory = directory;
+            }
+            if !coverage_reporters.is_empty() {
+                settings.coverage.reporters = coverage_reporters;
+            }
+            if jest.is_some() {
+                settings.jest = jest;
+            }
+            settings.run_scripts |= run_scripts;
+            settings.timeout = timeout.unwrap_or(settings.timeout);
+            testing::run(
+                &config,
+                &testing::TestArgs {
+                    filters,
+                    test_name_pattern,
+                    update_snapshot,
+                    ci: ci || std::env::var_os("CI").is_some_and(|ci| !ci.is_empty()),
+                    pass_with_no_tests,
+                    project,
+                    verbose: cli.verbose,
+                },
+            )
+        }
+        Command::Check { fix } => commands::check(&config, fix),
+        Command::Fmt { check, args } => commands::fmt(&config, check, &args),
+        Command::Lint { args } => commands::lint(&config, &args),
+        Command::Analyze { args } => commands::analyze(&config, &args),
+        Command::Add {
+            packages,
+            dev,
+            server,
+            name,
+            no_sync,
+        } => commands::add(&config, &packages, dev, server, name.as_deref(), no_sync),
+        Command::Remove {
+            packages,
+            dev,
+            server,
+            no_sync,
+        } => commands::remove(&config, &packages, dev, server, no_sync),
+        Command::Sync { locked } => commands::sync(&config, locked),
+        Command::Lock {
+            upgrade,
+            upgrade_package,
+            check,
+        } => commands::lock(&config, upgrade, &upgrade_package, check),
+        Command::Install {
+            packages,
+            dev,
+            server,
+            name,
+            no_sync,
+            locked,
+        } => {
+            if packages.is_empty() {
+                if dev || server || name.is_some() || no_sync {
+                    anyhow::bail!(
+                        "--dev, --server, --name, and --no-sync require package arguments"
+                    );
+                }
+                commands::sync(&config, locked)
+            } else {
+                if locked {
+                    anyhow::bail!("--locked cannot be used when adding packages");
+                }
+                commands::add(&config, &packages, dev, server, name.as_deref(), no_sync)
+            }
+        }
+        Command::Assets { action } => commands::assets(&config, &action).await,
+        Command::Plugin { args } => commands::plugin(&config, &args),
+        Command::Lsp { args } => commands::lsp(&config, &args),
+        Command::Rustudio { args } => commands::rustudio(&config, &args),
+        Command::Tool { name, args } => commands::tool(&config, name, &args).await,
+    }
+}
+
+/// Bring the asset modules up to date before a command that reads the game's
+/// source, so they never have to be made by hand or kept in Git.
+fn prepare_assets(command: &Command, config: &EviConfig) -> Result<()> {
+    match command {
+        // These start the game, which then loads the files.
+        Command::Dev { .. } | Command::Run { .. } | Command::Test { .. } => assets::install(config),
+        Command::Build { local: true, .. }
+        | Command::Sourcemap { .. }
+        | Command::Check { .. }
+        | Command::Analyze { .. }
+        | Command::Sync { .. } => assets::refresh(config),
+        Command::Lsp { .. } => {
+            // The editor should start even when two assets have the same name.
+            if let Err(err) = assets::refresh(config) {
+                tracing::error!("assets: {err:#}");
+            }
+            assets::watch(config, false);
+            Ok(())
+        }
+        _ => Ok(()),
+    }
+}
+
+struct OrigStderrWriter;
+
+impl Write for OrigStderrWriter {
+    fn write(&mut self, buf: &[u8]) -> io::Result<usize> {
+        crate::tools::luau_lsp::write_orig_stderr(buf);
+        Ok(buf.len())
+    }
+
+    fn flush(&mut self) -> io::Result<()> {
+        Ok(())
+    }
+}
+
+fn init_tracing(verbose: bool, use_stderr: bool) {
+    let filter = if verbose {
+        EnvFilter::new("evi=debug,info")
+    } else {
+        EnvFilter::try_from_default_env().unwrap_or_else(|_| EnvFilter::new("info"))
+    };
+
+    let builder = tracing_subscriber::fmt()
+        .with_env_filter(filter)
+        .with_target(verbose);
+
+    // Route stderr tracing through the pre-redirect fd so logs cannot loop into the luau-lsp pipe.
+    let stderr_ansi = io::stderr().is_terminal();
+    match (verbose, use_stderr) {
+        (true, true) => builder
+            .with_ansi(stderr_ansi)
+            .with_writer(|| OrigStderrWriter)
+            .init(),
+        (true, false) => builder.init(),
+        (false, true) => builder
+            .without_time()
+            .with_ansi(stderr_ansi)
+            .with_writer(|| OrigStderrWriter)
+            .init(),
+        (false, false) => builder.without_time().init(),
+    }
+}

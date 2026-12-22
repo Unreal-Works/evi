@@ -1,0 +1,57 @@
+[project]
+name = "fishing-minigame"
+rojo_project = "default.project.json"
+sourcemap_path = "sourcemap.json"
+build_output = "build/game.rbxl"
+src_dirs = ["src"]
+# place_file = "build/game.rbxl"
+
+[studio]
+auto_open = true
+auto_connect = true
+# bin = "vinegar"
+args = []
+
+[bridge]
+enabled = true
+listen_host = "127.0.0.1"
+listen_port = 34872
+upstream_port = 34873
+format_on_write = false
+lint_on_sync = false
+intercept_open = true
+syncback = true
+
+[checks]
+fmt = true
+lint = true
+sourcemap = true
+analyze = true
+
+[tools.rojo]
+enabled = true
+args = []
+
+[tools.selene]
+enabled = true
+args = []
+
+[tools.wally]
+enabled = true
+args = []
+
+[tools.asphalt]
+enabled = false
+args = []
+
+[tools.luau_lsp]
+enabled = true
+args = [
+  "--ignore=**/Packages/**",
+  "--base-luaurc=.luaurc",
+  "--flag:LuauSolverV2=true",
+]
+
+[tools.stylua]
+enabled = true
+args = []

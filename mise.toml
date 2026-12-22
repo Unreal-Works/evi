@@ -1,0 +1,37 @@
+[tools]
+"github:Unreal-Works/cmdshim" = "latest"
+"github:rustudio-org/rustudio" = "latest"
+lefthook = "latest"
+mdbook = "latest"
+rust = "latest"
+tombi = "latest"
+
+[hooks]
+postinstall = "lefthook install"
+
+[tasks.format]
+run = ["cargo fmt", "tombi format", "mise fmt"]
+
+[tasks.docs]
+run = "mdbook serve docs --open"
+
+# Needs Node for npm. See vendor/jest-roblox/README.md.
+[tasks.bundle-jest]
+dir = "vendor/jest-roblox"
+run = [
+  "npm ci --ignore-scripts",
+  "cargo run --quiet -- tool rojo build jest.project.json -o jest-roblox.rbxm",
+]
+
+[env]
+_.path = { path = ["{{ exec(command='cmdshim path') }}"], tools = true }
+
+[_.cmdshim.evi]
+run = [
+  "cargo",
+  "run",
+  "--quiet",
+  "--manifest-path",
+  "{{config_root}}/Cargo.toml",
+  "--",
+]

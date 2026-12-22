@@ -1,0 +1,487 @@
+//! Runs `evi test` for real. Needs a Rustudio that evi can discover: without
+//! one these tests do nothing, unless EVI_REQUIRE_RUSTUDIO is set.
+
+use std::fs;
+use std::path::{Path, PathBuf};
+use std::process::{Command, Output};
+use std::sync::atomic::{AtomicUsize, Ordering};
+
+use serde_json::Value;
+
+struct Project(PathBuf);
+
+impl Project {
+    fn new(name: &str, files: &[(&str, &str)]) -> Self {
+        static COUNT: AtomicUsize = AtomicUsize::new(0);
+        let dir = std::env::temp_dir().join(format!(
+            "evi-jest-{}-{}-{name}",
+            std::process::id(),
+            COUNT.fetch_add(1, Ordering::Relaxed)
+        ));
+        let _ = fs::remove_dir_all(&dir);
+        let project = Self(dir);
+        project.write(
+            "default.project.json",
+            r#"{ "name": "test", "tree": { "$className": "DataModel",
+                "ReplicatedStorage": { "Shared": { "$path": "src/shared" } },
+                "ServerScriptService": { "Server": { "$path": "src/server" } } } }"#,
+        );
+        project.write("src/server/.gitkeep", "");
+        for (path, contents) in files {
+            project.write(path, contents);
+        }
+        project
+    }
+
+    /// The example project, so that it keeps working.
+    fn example() -> Self {
+        let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("examples/testing/src/shared");
+        let read = |name: &str| fs::read_to_string(root.join(name)).expect("read example");
+        Self::new(
+            "example",
+            &[
+                ("src/shared/Inventory.luau", &read("Inventory.luau")),
+                (
+                    "src/shared/Inventory.spec.luau",
+                    &read("Inventory.spec.luau"),
+                ),
+            ],
+        )
+    }
+
+    fn write(&self, path: &str, contents: &str) {
+        let path = self.0.join(path);
+        fs::create_dir_all(path.parent().expect("parent")).expect("create directory");
+        fs::write(path, contents).expect("write file");
+    }
+
+    fn read(&self, path: &str) -> String {
+        fs::read_to_string(self.0.join(path)).unwrap_or_else(|err| panic!("{path}: {err}"))
+    }
+
+    fn evi(&self, args: &[&str]) -> Run {
+        self.evi_with(args, ("NO_COLOR", "1"))
+    }
+
+    fn evi_with(&self, args: &[&str], (name, value): (&str, &str)) -> Run {
+        let output = Command::new(env!("CARGO_BIN_EXE_evi"))
+            .args(args)
+            .current_dir(&self.0)
+            .env_remove("NO_COLOR")
+            .env_remove("CLICOLOR_FORCE")
+            .env(name, value)
+            .env_remove("CI")
+            .output()
+            .expect("run evi");
+        Run::from(output)
+    }
+}
+
+impl Drop for Project {
+    fn drop(&mut self) {
+        let _ = fs::remove_dir_all(&self.0);
+    }
+}
+
+struct Run {
+    code: Option<i32>,
+    text: String,
+}
+
+impl From<Output> for Run {
+    fn from(output: Output) -> Self {
+        Self {
+            code: output.status.code(),
+            text: format!(
+                "{}{}",
+                String::from_utf8_lossy(&output.stdout),
+                String::from_utf8_lossy(&output.stderr)
+            ),
+        }
+    }
+}
+
+impl Run {
+    #[track_caller]
+    fn expect(&self, code: i32, parts: &[&str]) -> &Self {
+        assert_eq!(self.code, Some(code), "{}", self.text);
+        for part in parts {
+            assert!(
+                self.text.contains(part),
+                "missing {part:?} in\n{}",
+                self.text
+            );
+        }
+        self
+    }
+}
+
+fn has_rustudio() -> bool {
+    let found = std::env::var_os("EVI_RUSTUDIO").is_some_and(|bin| Path::new(&bin).is_file())
+        || std::env::var_os("PATH").is_some_and(|path| {
+            std::env::split_paths(&path).any(|dir| {
+                dir.join(format!("rustudio{}", std::env::consts::EXE_SUFFIX))
+                    .is_file()
+            })
+        });
+    assert!(
+        found || std::env::var_os("EVI_REQUIRE_RUSTUDIO").is_none(),
+        "EVI_REQUIRE_RUSTUDIO is set, but there is no rustudio on PATH or in EVI_RUSTUDIO"
+    );
+    if !found {
+        eprintln!("skipped: no Rustudio found");
+    }
+    found
+}
+
+/// A spec file with the usual requires in front of `body`.
+fn spec(body: &str) -> String {
+    format!(
+        "local ReplicatedStorage = game:GetService(\"ReplicatedStorage\")\n\
+         local JestGlobals = require(ReplicatedStorage.Jest.JestGlobals)\n\
+         local describe, it, expect = JestGlobals.describe, JestGlobals.it, JestGlobals.expect\n\
+         {body}\n"
+    )
+}
+
+#[test]
+fn coverage_of_the_example_matches_a_count_by_hand() {
+    if !has_rustudio() {
+        return;
+    }
+    let project = Project::example();
+    let run = project.evi(&[
+        "test",
+        "--coverage",
+        "--coverage-reporters",
+        "text,json,lcov",
+    ]);
+    // 18 statements, of which lines 25 and 36 never run; 4 functions, of which
+    // isFull is never called; and 6 branch arms, of which `amount <= 0` is
+    // never taken.
+    run.expect(
+        0,
+        &[
+            "Tests  2 passed (2)",
+            "  Inventory.luau |   88.88 |    83.33 |      75 |   88.88 | 25,36",
+        ],
+    );
+
+    let json: Value = serde_json::from_str(&project.read("coverage/coverage-final.json")).unwrap();
+    let file = json.as_object().unwrap().values().next().unwrap();
+    let hits_on_line = |line: u64| {
+        file["statementMap"]
+            .as_object()
+            .unwrap()
+            .iter()
+            .find(|(_, span)| span["start"]["line"] == line)
+            .map(|(id, _)| file["s"][id].as_u64().unwrap())
+    };
+    // add() runs four times, and each run counts the inventory once.
+    assert_eq!(hits_on_line(24), Some(4));
+    assert_eq!(hits_on_line(16), Some(4));
+    // It held an item during two of those counts, and three adds fit.
+    assert_eq!(hits_on_line(17), Some(2));
+    assert_eq!(hits_on_line(30), Some(3));
+    assert_eq!(hits_on_line(25), Some(0));
+
+    let lcov = project.read("coverage/lcov.info");
+    assert!(lcov.contains("SF:src/shared/Inventory.luau\n"), "{lcov}");
+    assert!(lcov.contains("LF:18\nLH:16\n"), "{lcov}");
+
+    // Neither the project nor a normal build got Jest from any of this.
+    assert!(!project.0.join("build").exists());
+    project.evi(&["build", "-o", "out.rbxlx"]).expect(0, &[]);
+    assert!(!project.read("out.rbxlx").contains("JestRuntime"));
+}
+
+#[test]
+fn failures_exit_with_1_and_point_at_the_code() {
+    if !has_rustudio() {
+        return;
+    }
+    let project = Project::new(
+        "failures",
+        &[
+            (
+                "src/shared/Math.luau",
+                "local Math = {}\n\nfunction Math.half(x)\n    return x / nil\nend\n\nreturn Math\n",
+            ),
+            (
+                "src/shared/Math.spec.luau",
+                &spec(
+                    "describe(\"math\", function()\n    it(\"adds\", function()\n        \
+                     expect(1 + 1).toBe(3)\n    end)\n    it(\"halves\", function()\n        \
+                     require(ReplicatedStorage.Shared.Math).half(2)\n    end)\n    \
+                     it(\"works\", function() expect(true).toBe(true) end)\nend)",
+                ),
+            ),
+            ("src/shared/Broken.spec.luau", "local = 1\n"),
+        ],
+    );
+    project.evi(&["test"]).expect(
+        1,
+        &[
+            "✗ src/shared/Broken.spec.luau (could not run)",
+            "❯ src/shared/Math.spec.luau (3 tests | 2 failed",
+            "FAIL  src/shared/Math.spec.luau > math > adds",
+            "❯ src/shared/Math.spec.luau:6\n",
+            "> 6 |         expect(1 + 1).toBe(3)",
+            "Expected: 3",
+            "Received: 2",
+            "math > halves",
+            "src/shared/Math.luau:4",
+            "src/shared/Broken.spec.luau:1",
+            "Test Files  2 failed (2)",
+            "Tests  2 failed | 1 passed (3)",
+        ],
+    );
+
+    // Instrumenting the module must not move its lines.
+    project
+        .evi(&["test", "Math", "--coverage", "-t", "halves"])
+        .expect(
+            1,
+            &["src/shared/Math.luau:4", "Tests  1 failed | 2 skipped (3)"],
+        );
+    project
+        .evi(&["test", "src/shared/Math.spec.luau", "-t", "works"])
+        .expect(0, &["Test Files  1 passed (1)"]);
+    project
+        .evi(&["test", "Math", "Broken"])
+        .expect(1, &["Test Files  2 failed (2)"]);
+    project
+        .evi(&["test", "Math", "-t", "works|halves"])
+        .expect(1, &["Tests  1 failed | 1 passed | 1 skipped (3)"]);
+    project
+        .evi(&["test", "Nothing"])
+        .expect(1, &["no test file matches Nothing"]);
+    project
+        .evi(&["test", "Nothing", "--pass-with-no-tests"])
+        .expect(0, &["No tests found"]);
+}
+
+#[test]
+fn color_is_for_terminals_and_those_who_ask() {
+    if !has_rustudio() {
+        return;
+    }
+    let project = Project::new(
+        "color",
+        &[
+            ("src/shared/Bag.luau", "return {}\n"),
+            (
+                "src/shared/Bag.spec.luau",
+                &spec(
+                    "it(\"holds\", function()\n    warn(\"careful\")\n    \
+                     expect({ wood = 1 }).toEqual({ wood = 2 })\nend)",
+                ),
+            ),
+            (
+                "src/shared/Shop.spec.luau",
+                &spec("require(ReplicatedStorage.Shared.Missing)"),
+            ),
+        ],
+    );
+    let parts = [
+        "Missing is not a valid member",
+        "-   \"wood\": 2,",
+        "+   \"wood\": 1,",
+        "WARN",
+    ];
+    // Nothing here is a terminal.
+    let plain = project.evi_with(&["test", "--coverage"], ("CLICOLOR_FORCE", "0"));
+    plain.expect(1, &parts);
+    assert!(!plain.text.contains('\x1b'), "{}", plain.text);
+
+    // Jest itself colors the diff.
+    project.evi_with(&["test"], ("CLICOLOR_FORCE", "1")).expect(
+        1,
+        &[
+            "\x1b[1;37;41m FAIL \x1b[0m",
+            "\x1b[32m-   \"wood\": 2,\x1b[39m",
+            "\x1b[31m+   \"wood\": 1,\x1b[39m",
+        ],
+    );
+}
+
+#[test]
+fn a_jest_in_the_project_or_a_model_replaces_the_bundled_one() {
+    if !has_rustudio() {
+        return;
+    }
+    let bundled = Path::new(env!("CARGO_MANIFEST_DIR")).join("vendor/jest-roblox/jest-roblox.rbxm");
+    let project = Project::new(
+        "override",
+        &[(
+            "src/shared/Where.spec.luau",
+            "local ReplicatedStorage = game:GetService(\"ReplicatedStorage\")\n\
+             local folder = ReplicatedStorage:FindFirstChild(\"DevPackages\") or ReplicatedStorage\n\
+             local JestGlobals = require(folder.Jest.JestGlobals)\n\
+             JestGlobals.it(\"runs\", function()\n    \
+             print(\"own copy:\", ReplicatedStorage:FindFirstChild(\"DevPackages\") ~= nil)\n    \
+             print(\"injected copy:\", ReplicatedStorage:FindFirstChild(\"Jest\") ~= nil)\nend)\n",
+        )],
+    );
+    project
+        .evi(&["test"])
+        .expect(0, &["own copy: false", "injected copy: true"]);
+
+    // A model file goes where the bundled one would.
+    fs::copy(&bundled, project.0.join("my-jest.rbxm")).unwrap();
+    project
+        .evi(&["test", "--jest", "my-jest.rbxm"])
+        .expect(0, &["own copy: false", "injected copy: true"]);
+    project
+        .evi(&["test", "--jest", "missing.rbxm"])
+        .expect(1, &["missing.rbxm"]);
+
+    // A Jest that the project builds is used without asking.
+    fs::create_dir_all(project.0.join("DevPackages")).unwrap();
+    fs::copy(&bundled, project.0.join("DevPackages/Jest.rbxm")).unwrap();
+    project.write(
+        "default.project.json",
+        r#"{ "name": "test", "tree": { "$className": "DataModel", "ReplicatedStorage": {
+            "Shared": { "$path": "src/shared" }, "DevPackages": { "$path": "DevPackages" } } } }"#,
+    );
+    project
+        .evi(&["test"])
+        .expect(0, &["own copy: true", "injected copy: false"]);
+    project
+        .evi(&[
+            "test",
+            "--jest",
+            "game.ReplicatedStorage.DevPackages.Jest._Index.Jest",
+        ])
+        .expect(0, &["own copy: true", "injected copy: false"]);
+}
+
+#[test]
+fn snapshots_and_jest_config_work_on_disk() {
+    if !has_rustudio() {
+        return;
+    }
+    let snapshot = "src/shared/checks/__snapshots__/Shape.check.snap.luau";
+    let project = Project::new(
+        "snapshots",
+        &[
+            (
+                "src/shared/jest.config.luau",
+                "return { testMatch = { \"**/*.check\" }, displayName = \"checks\" }\n",
+            ),
+            (
+                "src/shared/checks/Shape.check.luau",
+                &spec(
+                    "it(\"keeps its shape\", function()\n    expect({ sides = 4 }).toMatchSnapshot()\nend)",
+                ),
+            ),
+            (
+                "src/shared/ignored.spec.luau",
+                "error(\"testMatch leaves this out\")\n",
+            ),
+        ],
+    );
+    project
+        .evi(&["test", "--ci"])
+        .expect(1, &["Test Files  1 failed (1)"]);
+    project.evi(&["test"]).expect(
+        0,
+        &[
+            "[checks] ✓ src/shared/checks/Shape.check.luau",
+            "Snapshots  1 written (1)",
+        ],
+    );
+    assert!(project.read(snapshot).contains("sides"));
+    project
+        .evi(&["test"])
+        .expect(0, &["Snapshots  1 passed (1)"]);
+
+    let changed = project
+        .read("src/shared/checks/Shape.check.luau")
+        .replace("sides = 4", "sides = 5");
+    project.write("src/shared/checks/Shape.check.luau", &changed);
+    project
+        .evi(&["test"])
+        .expect(1, &["Snapshots  1 failed (1)"]);
+    project
+        .evi(&["test", "-u"])
+        .expect(0, &["Snapshots  1 updated (1)"]);
+    assert!(project.read(snapshot).contains("5"));
+}
+
+#[test]
+fn game_scripts_only_run_when_asked() {
+    if !has_rustudio() {
+        return;
+    }
+    let project = Project::new(
+        "scripts",
+        &[
+            (
+                "src/server/main.server.luau",
+                "workspace:SetAttribute(\"GameRan\", true)\n",
+            ),
+            (
+                "src/shared/Game.spec.luau",
+                &spec(
+                    "it(\"looks\", function()\n    task.wait(0.2)\n    \
+                     print(\"game ran:\", workspace:GetAttribute(\"GameRan\") == true)\nend)",
+                ),
+            ),
+        ],
+    );
+    project.evi(&["test"]).expect(0, &["game ran: false"]);
+    project
+        .evi(&["test", "--run-scripts"])
+        .expect(0, &["game ran: true"]);
+}
+
+#[test]
+fn runs_that_cannot_finish_say_why() {
+    let project = Project::new(
+        "stuck",
+        &[(
+            "src/shared/Stuck.spec.luau",
+            &spec("it(\"waits\", function()\n    task.wait(60)\nend, 60000)"),
+        )],
+    );
+    project.write("evi.toml", "[rustudio]\nbin = \"/nowhere/rustudio\"\n");
+    project.evi(&["test"]).expect(
+        1,
+        &["evi test runs Jest in Rustudio", "rustudio.bin in evi.toml"],
+    );
+    if !has_rustudio() {
+        return;
+    }
+    project.write("evi.toml", "");
+    project
+        .evi(&["test", "--timeout", "3"])
+        .expect(1, &["did not finish within 3 seconds"]);
+}
+
+#[test]
+fn coverage_thresholds_and_unloaded_files_fail_the_run() {
+    if !has_rustudio() {
+        return;
+    }
+    let project = Project::example();
+    project.write("src/shared/Unused.luau", "local x = 1\nreturn x\n");
+    project.write(
+        "evi.toml",
+        "[test.coverage]\nenabled = true\nreporters = [\"text\"]\ninclude = [\"src/shared/*\"]\n\n\
+         [test.coverage.threshold]\nstatements = 90\n",
+    );
+    project.evi(&["test"]).expect(
+        1,
+        &[
+            "Tests  2 passed (2)",
+            // 16 of 20 statements.
+            "All files        |      80 |",
+            "  Unused.luau    |       0 |      100 |     100 |       0 | 1-2",
+            "coverage for statements (80%) is below the threshold (90%)",
+        ],
+    );
+    project
+        .evi(&["test", "--no-coverage"])
+        .expect(0, &["Tests  2 passed (2)"]);
+}

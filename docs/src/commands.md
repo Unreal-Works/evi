@@ -1,0 +1,166 @@
+# Commands
+
+`evi help <command>` shows the same in your terminal.
+
+These work with every command:
+
+- `-c`, `--config <FILE>`: use this file instead of `evi.toml`.
+- `-v`, `--verbose`: say more about what evi does.
+
+Where a command takes `-- <ARGS>`, what comes after `--` goes to the tool below it.
+
+## evi init
+
+Make `evi.toml` and a small game to start from. See [Start a project](start.md).
+
+- `--force`: replace an `evi.toml` that is already there.
+- `--minimal`: only write `evi.toml`.
+
+## evi migrate
+
+Move the settings and IDs of Asphalt into `evi.toml` and `evi.lock`. See
+[Coming from Asphalt](assets.md#coming-from-asphalt).
+
+## evi dev
+
+Serve the project to Studio. See [Develop in Studio](dev.md).
+
+- `--open`: open Studio, whatever `studio.auto_open` says.
+- `--no-open`: don't open it.
+- `--no-syncback`: don't write changes from Studio to your files.
+- `--port <PORT>`: use this port instead of `bridge.listen_port`.
+
+## evi build
+
+Build a place or model. Takes `-- <ARGS>` for Rojo.
+
+- `-p`, `--project <FILE>`: the project file, instead of `project.rojo_project`.
+- `-o`, `--output <FILE>`: a `.rbxl`, `.rbxlx`, `.rbxm` or `.rbxmx` file, instead of
+  `project.build_output`.
+- `--local`: allow [assets](assets.md#building-a-place-for-players) that only work on
+  this computer.
+
+## evi syncback
+
+Write a place or model file into the project's files. It asks first. Takes
+`-- <ARGS>` for Rojo: `--list` names each file, and `-y` skips the question.
+
+- `-i`, `--input <FILE>`: the place or model. Required.
+- `-p`, `--project <FILE>`: the project file.
+- `--dry-run`: change nothing.
+
+## evi run
+
+Run a Luau script in the game with [Rustudio](rustudio.md):
+`evi run scripts/hello.luau`.
+
+- `--client`: run it for the player instead of on the server.
+- `--place <FILE>`: use this place instead of building the project.
+- `-p`, `--project <FILE>`: the project file to build.
+- `--timeout <SECONDS>`: stop after this long. 60 by default.
+- `--render`: draw frames too, without a window. Needs a graphics card or software
+  Vulkan.
+
+## evi test
+
+Run the tests: `evi test [FILTERS]`. A filter is a file, a directory, or a pattern for
+paths. See [Test](test.md).
+
+- `-t`, `--test-name-pattern <PATTERN>`: only tests whose full name matches.
+- `-u`, `--update-snapshot`: rewrite snapshots that changed and remove those that no
+  test uses.
+- `--ci`: fail on missing snapshots. On by default when `CI` is set.
+- `--pass-with-no-tests`: don't fail when there are no tests.
+- `--coverage`: collect coverage.
+- `--no-coverage`: don't, whatever `evi.toml` says.
+- `--coverage-directory <DIR>`: where the coverage files go.
+- `--coverage-reporters <REPORTERS>`: `text`, `text-summary`, `lcov`, `json` or
+  `json-summary`, separated by commas.
+- `--jest <JEST>`: use [another Jest](test.md#another-jest).
+- `--run-scripts`: run the game's own scripts too.
+- `-p`, `--project <FILE>`: the project file.
+- `--timeout <SECONDS>`: stop after this long, instead of `test.timeout`.
+
+## evi check
+
+Run fmt, lint, sourcemap and analyze. See [Check your code](check.md).
+
+- `--fix`: fix the formatting instead of only checking it.
+
+## evi fmt
+
+Format Luau files. Takes `-- <PATHS>`.
+
+- `--check`: only report what isn't formatted.
+
+## evi lint
+
+Look for likely mistakes. Takes `-- <PATHS>`.
+
+## evi sourcemap
+
+Write `sourcemap.json`. Takes `-- <ARGS>` for Rojo.
+
+- `-p`, `--project <FILE>`: the project file.
+- `-o`, `--output <FILE>`: another place for it, instead of `project.sourcemap_path`.
+- `-w`, `--watch`: keep it up to date. It then doesn't have the types of the bundled
+  Jest.
+
+## evi analyze
+
+Check types. Takes `-- <PATHS>`.
+
+## evi add
+
+Add packages: `evi add scope/name` or `scope/name@version`. See
+[Packages](packages.md).
+
+- `--dev`: to `dev-dependencies`.
+- `--server`: to `server-dependencies`.
+- `--name <NAME>`: another name in `wally.toml`, for one package at a time.
+- `--no-sync`: only change `wally.toml`.
+
+## evi remove
+
+Remove packages, by their name in `wally.toml` or by `scope/name`.
+
+- `--dev`: from `dev-dependencies`.
+- `--server`: from `server-dependencies`.
+- `--no-sync`: only change `wally.toml`.
+
+## evi sync
+
+Install the packages.
+
+- `--locked`: fail if `wally.lock` is missing or out of date.
+
+## evi lock
+
+Update `wally.lock` without installing anything.
+
+- `-U`, `--upgrade`: allow newer versions of all packages.
+- `-P`, `--upgrade-package <PACKAGE>`: allow newer versions of this one.
+- `--check`: only check that it is up to date.
+
+## evi assets
+
+Upload assets with Asphalt: `evi assets sync`, or `evi assets raw <ARGS>` for its other
+commands.
+
+## evi plugin
+
+`evi plugin install` puts evi's plugin into Studio. `evi plugin uninstall` removes it.
+
+## evi lsp
+
+Start the language server for [your editor](editor.md).
+
+## evi tool
+
+Run a tool in evi directly: `evi tool rojo fmt-project`. The tools are `rojo`, `selene`,
+`wally`, `asphalt`, `luau-lsp` and `stylua`. `evi tool rojo -- --help` shows what one
+can do.
+
+## evi rustudio
+
+Run [Rustudio](rustudio.md) with your own arguments: `evi rustudio --stats game.rbxl`.

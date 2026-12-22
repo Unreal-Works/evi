@@ -1,0 +1,34 @@
+{
+  "name": "fishing-minigame",
+  "emitLegacyScripts": false,
+  "tree": {
+    "$className": "DataModel",
+    "Workspace": {
+      "$path": "src/workspace",
+      "$ignoreUnknownInstances": true
+    },
+    "StarterPack": {
+      "$path": "src/starterpack"
+    },
+    "ReplicatedStorage": {
+      "src": {
+        "$className": "Folder",
+        "client": {
+          "$path": "src/client"
+        },
+        "server": {
+          "$path": "src/server"
+        },
+        "shared": {
+          "$path": "src/shared"
+        }
+      },
+      "modules": {
+        "$path": "modules"
+      },
+      "Packages": {
+        "$path": "Packages"
+      }
+    }
+  }
+}

@@ -1,0 +1,105 @@
+# Test
+
+`evi test` runs the project's [Jest Roblox](https://roblox.github.io/jest-roblox/)
+tests without opening Studio. It needs [Rustudio](rustudio.md#install). Jest is
+bundled, so a test only has to require it:
+
+```lua
+local ReplicatedStorage = game:GetService("ReplicatedStorage")
+
+local JestGlobals = require(ReplicatedStorage.Jest.JestGlobals)
+local expect = JestGlobals.expect
+local it = JestGlobals.it
+
+it("adds", function()
+	expect(1 + 1).toBe(2)
+end)
+```
+
+Save it as `src/shared/add.spec.luau`, then:
+
+```sh
+evi test                      # every *.spec.luau and *.test.luau
+evi test src/shared -t adds   # some files, some tests
+evi test --coverage           # table in the terminal and coverage/lcov.info
+```
+
+Tests run on the server. The game's own scripts stay off, so that they don't get in
+the way. `--run-scripts` turns them on.
+
+[examples/testing](https://github.com/evilbocchi/evi/tree/master/examples/testing) is
+a small project to try it on.
+[examples/demo](https://github.com/evilbocchi/evi/tree/master/examples/demo) is a full
+game that uses it. Run `evi sync` there first to install its packages.
+
+## Snapshots
+
+`toMatchSnapshot` writes its snapshots to `__snapshots__` next to the test. Commit
+them. After a change that you meant to make, update them:
+
+```sh
+evi test -u
+```
+
+With `--ci`, a missing snapshot fails the test instead of being written. That is the
+default where the `CI` environment variable is set, as on GitHub Actions.
+
+## Jest's options
+
+Jest's own options go in a `jest.config.luau` next to the tests:
+
+```lua
+return {
+	displayName = "shared",
+	testMatch = { "**/*.check" },
+}
+```
+
+The rest is in [`evi.toml`](config.md#tests-and-coverage).
+
+## Another Jest
+
+evi adds Jest only to the temporary place that it tests, never to the project or to
+`evi build`. If the place already has a Jest, for example from Wally, evi uses that
+one. `jest` picks another:
+
+```toml
+[test]
+jest = "game.ReplicatedStorage.DevPackages.Jest"
+```
+
+It can be a path in the game like this one, a model file, a project file, a directory,
+or `"bundled"` for evi's own.
+
+## Coverage
+
+Turn it on for every run, and fail the run when it gets too low:
+
+```toml
+[test.coverage]
+enabled = true
+include = ["src/shared/**"]
+exclude = ["src/shared/generated/**"]
+
+[test.coverage.threshold]
+statements = 80
+```
+
+Without `include`, the report only lists files that a test loads. With it, the rest of
+the matching files count too, at 0%.
+
+These comments leave code out:
+
+```lua
+-- cov ignore next
+-- cov ignore if
+-- cov ignore else
+```
+
+`next` is for the statement below it. `if` and `else` go above an `if` statement and
+leave out that part of it.
+
+## Colors
+
+The output has colors in a terminal. Set `NO_COLOR=1` to turn them off, or
+`CLICOLOR_FORCE=1` to keep them where evi sees no terminal, such as in GitHub Actions.

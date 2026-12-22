@@ -1,0 +1,6 @@
+{
+  "luau-lsp.server.path": "target/debug/evi",
+  "luau-lsp.sourcemap.autogenerate": false,
+  "luau-lsp.sourcemap.enabled": false,
+  "luau-lsp.ignoreGlobs": ["**/_Index/**", "**/examples/diagnostics/**"]
+}

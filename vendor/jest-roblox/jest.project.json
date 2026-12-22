@@ -1,0 +1,166 @@
+{
+  "name": "Jest",
+  "globIgnorePaths": [
+    "**/*.d.ts",
+    "**/jest.config.lua"
+  ],
+  "tree": {
+    "$className": "Folder",
+    "JestGlobals": {
+      "$path": "JestGlobals.luau"
+    },
+    "_Index": {
+      "$className": "Folder",
+      "Boolean": {
+        "$path": "node_modules/@rbxts-js/boolean/src"
+      },
+      "ChalkLua": {
+        "$path": "node_modules/@rbxts-js/chalk-lua/src"
+      },
+      "Collections": {
+        "$path": "node_modules/@rbxts-js/collections/src"
+      },
+      "Console": {
+        "$path": "node_modules/@rbxts-js/console/src"
+      },
+      "DiffSequences": {
+        "$path": "node_modules/@rbxts-js/diff-sequences/src"
+      },
+      "ES7Types": {
+        "$path": "node_modules/@rbxts-js/es7-types/src"
+      },
+      "Expect": {
+        "$path": "node_modules/@rbxts-js/expect/src"
+      },
+      "InstanceOf": {
+        "$path": "node_modules/@rbxts-js/instance-of/src"
+      },
+      "Jest": {
+        "$path": "node_modules/@rbxts-js/jest/src"
+      },
+      "JestCircus": {
+        "$path": "node_modules/@rbxts-js/jest-circus/src"
+      },
+      "JestConfig": {
+        "$path": "node_modules/@rbxts-js/jest-config/src"
+      },
+      "JestConsole": {
+        "$path": "node_modules/@rbxts-js/jest-console/src"
+      },
+      "JestCore": {
+        "$path": "node_modules/@rbxts-js/jest-core/src"
+      },
+      "JestDiff": {
+        "$path": "node_modules/@rbxts-js/jest-diff/src"
+      },
+      "JestEach": {
+        "$path": "node_modules/@rbxts-js/jest-each/src"
+      },
+      "JestEnvironment": {
+        "$path": "node_modules/@rbxts-js/jest-environment/src"
+      },
+      "JestEnvironmentLuau": {
+        "$path": "node_modules/@rbxts-js/jest-environment-luau/src"
+      },
+      "JestFakeTimers": {
+        "$path": "node_modules/@rbxts-js/jest-fake-timers/src"
+      },
+      "JestGetType": {
+        "$path": "node_modules/@rbxts-js/jest-get-type/src"
+      },
+      "JestGlobals": {
+        "$path": "node_modules/@rbxts-js/jest-globals/src"
+      },
+      "JestMatcherUtils": {
+        "$path": "node_modules/@rbxts-js/jest-matcher-utils/src"
+      },
+      "JestMessageUtil": {
+        "$path": "node_modules/@rbxts-js/jest-message-util/src"
+      },
+      "JestMock": {
+        "$path": "node_modules/@rbxts-js/jest-mock/src"
+      },
+      "JestMockGenv": {
+        "$path": "node_modules/@rbxts-js/jest-mock-genv/src"
+      },
+      "JestMockRbx": {
+        "$path": "node_modules/@rbxts-js/jest-mock-rbx/src"
+      },
+      "JestReporters": {
+        "$path": "node_modules/@rbxts-js/jest-reporters/src"
+      },
+      "JestRunner": {
+        "$path": "node_modules/@rbxts-js/jest-runner/src"
+      },
+      "JestRuntime": {
+        "$path": "node_modules/@rbxts-js/jest-runtime/src"
+      },
+      "JestSnapshot": {
+        "$path": "node_modules/@rbxts-js/jest-snapshot/src"
+      },
+      "JestTestResult": {
+        "$path": "node_modules/@rbxts-js/jest-test-result/src"
+      },
+      "JestTypes": {
+        "$path": "node_modules/@rbxts-js/jest-types/src"
+      },
+      "JestUtil": {
+        "$path": "node_modules/@rbxts-js/jest-util/src"
+      },
+      "JestValidate": {
+        "$path": "node_modules/@rbxts-js/jest-validate/src"
+      },
+      "LuauPolyfill": {
+        "$path": "node_modules/@rbxts-js/luau-polyfill/src"
+      },
+      "Math": {
+        "$path": "node_modules/@rbxts-js/math/src"
+      },
+      "Number": {
+        "$path": "node_modules/@rbxts-js/number/src"
+      },
+      "Path": {
+        "$path": "node_modules/@rbxts-js/path/src"
+      },
+      "Picomatch": {
+        "$path": "node_modules/@rbxts-js/picomatch-lua/src"
+      },
+      "PrettyFormat": {
+        "$path": "node_modules/@rbxts-js/pretty-format/src"
+      },
+      "Promise": {
+        "$path": "node_modules/@rbxts-js/roblox-lua-promise/lib"
+      },
+      "ReactGlobals": {
+        "$path": "node_modules/@rbxts-js/react-globals/src"
+      },
+      "ReactIs": {
+        "$path": "node_modules/@rbxts-js/react-is/src"
+      },
+      "RegExp": {
+        "$path": "node_modules/@rbxts-js/luau-regexp/src"
+      },
+      "RobloxShared": {
+        "$path": "node_modules/@rbxts-js/roblox-shared/src"
+      },
+      "SafeFlags": {
+        "$path": "node_modules/@rbxts-js/safe-flags/src"
+      },
+      "Shared": {
+        "$path": "node_modules/@rbxts-js/shared/src"
+      },
+      "String": {
+        "$path": "node_modules/@rbxts-js/string/src"
+      },
+      "Symbol": {
+        "$path": "node_modules/@rbxts-js/symbol-luau/src"
+      },
+      "Throat": {
+        "$path": "node_modules/@rbxts-js/throat/src"
+      },
+      "Timers": {
+        "$path": "node_modules/@rbxts-js/timers/src"
+      }
+    }
+  }
+}

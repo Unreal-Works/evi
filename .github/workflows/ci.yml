@@ -1,0 +1,50 @@
+name: CI
+
+on:
+  push:
+    branches: [master]
+  pull_request:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  test:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    env:
+      # Fail instead of skipping the tests that need Rustudio.
+      EVI_REQUIRE_RUSTUDIO: 1
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          submodules: recursive
+      # Rustudio links against ALSA, which the runner doesn't have.
+      - run: sudo apt-get update && sudo apt-get install -y ccache libasound2t64
+      - uses: jdx/mise-action@v5
+      - run: mdbook build docs
+      - uses: Swatinem/rust-cache@v2
+      # rust-cache leaves out evi's build script, which spends minutes compiling Luau.
+      - uses: actions/cache@v6
+        with:
+          path: ~/.cache/ccache
+          key: ccache-${{ hashFiles('native/**', 'vendor/luau-lsp/**') }}
+          restore-keys: ccache-
+      - name: Rust tests
+        # Not on the whole job: rust-cache makes CMAKE_* part of its key.
+        env:
+          CMAKE_C_COMPILER_LAUNCHER: ccache
+          CMAKE_CXX_COMPILER_LAUNCHER: ccache
+        run: cargo test --locked
+      - name: Demo tests
+        working-directory: examples/demo
+        env:
+          # GitHub's log viewer shows colors, but isn't a terminal.
+          CLICOLOR_FORCE: 1
+        run: |
+          evi sync --locked
+          evi test

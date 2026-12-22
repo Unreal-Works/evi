@@ -1,0 +1,11 @@
+[book]
+title = "evi"
+description = "All-in-one Roblox toolchain."
+language = "en"
+
+[build]
+create-missing = false
+
+[output.html]
+git-repository-url = "https://github.com/evilbocchi/evi"
+edit-url-template = "https://github.com/evilbocchi/evi/edit/master/docs/{path}"

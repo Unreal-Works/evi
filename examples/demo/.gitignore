@@ -1,0 +1,5 @@
+build/
+coverage/
+Packages/
+sourcemap.json
+roblox.d.luau
