@@ -387,12 +387,16 @@ pub enum Command {
 
     /// Run static type analysis.
     Analyze {
+        /// Use this sourcemap instead of a fresh, temporary one.
+        #[arg(long, value_name = "FILE")]
+        sourcemap: Option<PathBuf>,
+
         /// Extra arguments forwarded directly to the underlying analyzer.
         #[arg(last = true)]
         args: Vec<String>,
     },
 
-    /// fmt -> lint -> sourcemap -> analyze
+    /// fmt -> lint -> analyze
     Check {
         /// Apply formatting fixes instead of only checking.
         #[arg(long)]

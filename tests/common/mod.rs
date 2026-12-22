@@ -64,6 +64,7 @@ impl Project {
             .current_dir(self.root.join("game"))
             .env("RUSTUDIO_CONTENT_DIR", self.root.join("content"))
             .env("NO_COLOR", "1")
+            .env("EVI_SKIP_LAUNCHER", "1")
             .env_remove("ROBLOX_API_KEY")
             .env_remove("ASPHALT_API_KEY");
         command

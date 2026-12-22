@@ -42,7 +42,7 @@ pub struct TestArgs {
 }
 
 /// Deletes the run's temporary files however the run ends.
-struct WorkDir(PathBuf);
+pub struct WorkDir(pub PathBuf);
 
 impl Drop for WorkDir {
     fn drop(&mut self) {
@@ -197,30 +197,10 @@ fn build_place(
 ) -> Result<Place> {
     let built = work_dir.join("built.rbxl");
     let sourcemap = work_dir.join("sourcemap.json");
-    let build = || -> Result<()> {
+    commands::quietly(verbose, || {
         commands::build(config, project, Some(&built), &[])?;
-        commands::sourcemap(
-            config,
-            project,
-            Some(&sourcemap),
-            false,
-            &[
-                "--include-non-scripts".to_string(),
-                "--absolute".to_string(),
-            ],
-        )
-    };
-    if verbose {
-        build()?;
-    } else {
-        // Rojo announces each file it writes, but nobody will look for these.
-        let warnings = tracing_subscriber::fmt()
-            .with_max_level(tracing::Level::WARN)
-            .with_target(false)
-            .without_time()
-            .finish();
-        tracing::subscriber::with_default(warnings, build)?;
-    }
+        commands::full_sourcemap(config, project, &sourcemap)
+    })?;
     let mut place = Place::open(&built)?;
     if place.dom.root().children().is_empty() {
         bail!("the project builds an empty place, so there is nothing to test");

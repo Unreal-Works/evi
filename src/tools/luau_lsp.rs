@@ -506,7 +506,7 @@ pub fn resolved_base_luaurc(config: &LuauLspConfig, project_root: &Path) -> Opti
     candidate.is_file().then_some(candidate)
 }
 
-fn has_flag(args: &[String], name: &str) -> bool {
+pub fn has_flag(args: &[String], name: &str) -> bool {
     let prefix_eq = format!("{name}=");
     let prefix_colon = format!("{name}:");
     args.iter()
@@ -626,7 +626,7 @@ fn run_cli(entry: &LuauLspConfig, extra_args: &[String]) -> Result<()> {
 
 pub fn analyze_with_summaries(
     entry: &LuauLspConfig,
-    sourcemap: &Path,
+    sourcemap: Option<&Path>,
     src_dirs: &[PathBuf],
     extra_args: &[String],
     summaries: Option<&mut Vec<Summary>>,
@@ -656,7 +656,7 @@ pub fn analyze_with_summaries(
         }
     }
 
-    if sourcemap.exists() {
+    if let Some(sourcemap) = sourcemap {
         args.push("--sourcemap".to_string());
         args.push(sourcemap.display().to_string());
     }

@@ -65,6 +65,7 @@ impl Project {
 
     fn evi_with(&self, args: &[&str], (name, value): (&str, &str)) -> Run {
         let output = Command::new(env!("CARGO_BIN_EXE_evi"))
+            .env("EVI_SKIP_LAUNCHER", "1")
             .args(args)
             .current_dir(&self.0)
             .env_remove("NO_COLOR")

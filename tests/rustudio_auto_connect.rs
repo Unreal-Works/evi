@@ -197,6 +197,7 @@ impl DevSession {
 
         let log = fs::File::create(root.join("evi-dev.log")).expect("log file");
         let evi = Command::new(env!("CARGO_BIN_EXE_evi"))
+            .env("EVI_SKIP_LAUNCHER", "1")
             .args(["-v", "dev"])
             .current_dir(&project)
             // Keep evi's launch tickets out of the user's runtime dir.
@@ -306,6 +307,7 @@ const RED_PIXEL: &[u8] = &[
 fn build_plugin(out: &Path) {
     let manifest = Path::new(env!("CARGO_MANIFEST_DIR"));
     let status = Command::new(env!("CARGO_BIN_EXE_evi"))
+        .env("EVI_SKIP_LAUNCHER", "1")
         .args(["tool", "rojo", "build"])
         .arg(manifest.join("vendor/rojo/plugin.project.json"))
         .arg("-o")

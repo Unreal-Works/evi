@@ -4,6 +4,7 @@ mod commands;
 mod config;
 mod diagnostics;
 mod launch;
+mod launcher;
 mod lock;
 mod lsp;
 mod rbx;
@@ -24,6 +25,8 @@ use crate::config::EviConfig;
 
 #[tokio::main]
 async fn main() -> ExitCode {
+    // Parsing ends the program for `evi` alone and for `evi help`.
+    let launcher = launcher::refresh();
     let cli = cli::parse();
     let use_stderr = matches!(
         cli.command,
@@ -34,6 +37,9 @@ async fn main() -> ExitCode {
             }
     );
     init_tracing(cli.verbose, use_stderr);
+    if let Err(err) = launcher {
+        tracing::debug!("couldn't update the launcher for editors: {err:#}");
+    }
 
     match run(cli).await {
         Ok(()) => ExitCode::SUCCESS,
@@ -167,7 +173,9 @@ async fn run(cli: Cli) -> Result<()> {
         Command::Check { fix } => commands::check(&config, fix),
         Command::Fmt { check, args } => commands::fmt(&config, check, &args),
         Command::Lint { args } => commands::lint(&config, &args),
-        Command::Analyze { args } => commands::analyze(&config, &args),
+        Command::Analyze { sourcemap, args } => {
+            commands::analyze(&config, sourcemap.as_deref(), &args)
+        }
         Command::Add {
             packages,
             dev,

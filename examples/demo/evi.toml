@@ -25,7 +25,6 @@ syncback = true
 [checks]
 fmt = true
 lint = true
-sourcemap = true
 analyze = true
 
 [tools.rojo]

@@ -112,7 +112,6 @@ impl Default for BridgeConfig {
 pub struct ChecksConfig {
     pub fmt: bool,
     pub lint: bool,
-    pub sourcemap: bool,
     pub analyze: bool,
 }
 
@@ -121,7 +120,6 @@ impl Default for ChecksConfig {
         Self {
             fmt: true,
             lint: true,
-            sourcemap: true,
             analyze: true,
         }
     }
@@ -697,7 +695,6 @@ syncback = true
 [checks]
 fmt = true
 lint = true
-sourcemap = true
 analyze = true
 
 [tools.rojo]

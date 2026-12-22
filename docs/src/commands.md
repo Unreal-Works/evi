@@ -78,7 +78,7 @@ paths. See [Test](test.md).
 
 ## evi check
 
-Run fmt, lint, sourcemap and analyze. See [Check your code](check.md).
+Run fmt, lint and analyze. See [Check your code](check.md).
 
 - `--fix`: fix the formatting instead of only checking it.
 
@@ -94,7 +94,7 @@ Look for likely mistakes. Takes `-- <PATHS>`.
 
 ## evi sourcemap
 
-Write `sourcemap.json`. Takes `-- <ARGS>` for Rojo.
+Write `sourcemap.json`, for tools other than evi. Takes `-- <ARGS>` for Rojo.
 
 - `-p`, `--project <FILE>`: the project file.
 - `-o`, `--output <FILE>`: another place for it, instead of `project.sourcemap_path`.
@@ -104,6 +104,8 @@ Write `sourcemap.json`. Takes `-- <ARGS>` for Rojo.
 ## evi analyze
 
 Check types. Takes `-- <PATHS>`.
+
+- `--sourcemap <FILE>`: use this sourcemap instead of a fresh, temporary one.
 
 ## evi add
 

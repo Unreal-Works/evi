@@ -20,7 +20,7 @@ src/workspace          parts and models
 assets                 images and sounds
 ```
 
-It also writes a `.gitignore`. Then open the game in Studio:
+It also writes a `.gitignore`, and settings for [VS Code](editor.md). Then open the game in Studio:
 
 ```sh
 evi dev --open

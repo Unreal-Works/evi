@@ -90,6 +90,12 @@ fn scaffold_starter_project(project_name: &str) -> Result<()> {
         ),
         // Both sides of a merge are always wanted.
         (".gitattributes", "evi.lock merge=union\n"),
+        (
+            ".vscode/settings.json",
+            "{\n  \"luau-lsp.server.path\": \"~/.evi/evi\",\n  \
+             \"luau-lsp.sourcemap.autogenerate\": false,\n  \
+             \"luau-lsp.sourcemap.enabled\": false\n}\n",
+        ),
         ("selene.toml", "std = \"roblox\"\n"),
         (
             "stylua.toml",
@@ -480,6 +486,35 @@ pub fn sourcemap(
     Ok(())
 }
 
+/// Write a sourcemap for evi's own use: with every instance, and with paths that
+/// hold wherever the project file is.
+pub fn full_sourcemap(config: &EviConfig, project: Option<&Path>, output: &Path) -> Result<()> {
+    sourcemap(
+        config,
+        project,
+        Some(output),
+        false,
+        &[
+            "--include-non-scripts".to_string(),
+            "--absolute".to_string(),
+        ],
+    )
+}
+
+/// Run `action` without the messages about files that nobody will look for, such
+/// as Rojo announcing each one it writes.
+pub fn quietly<T>(verbose: bool, action: impl FnOnce() -> Result<T>) -> Result<T> {
+    if verbose {
+        return action();
+    }
+    let warnings = tracing_subscriber::fmt()
+        .with_max_level(tracing::Level::WARN)
+        .with_target(false)
+        .without_time()
+        .finish();
+    tracing::subscriber::with_default(warnings, action)
+}
+
 /// Add what evi itself puts into the game to the project's sourcemap, so that
 /// analysis can find it.
 pub fn describe_injected(sourcemap: &Path) {
@@ -551,17 +586,9 @@ pub fn check(config: &EviConfig, fix: bool) -> Result<()> {
         }
     }
 
-    if config.checks.sourcemap && config.tools.rojo.enabled {
-        tracing::debug!("sourcemap");
-        match sourcemap(config, None, None, false, &[]) {
-            Ok(()) => passed.push("sourcemap"),
-            Err(err) => record_check_failure("sourcemap", err, &mut failed),
-        }
-    }
-
     if config.checks.analyze && config.tools.luau_lsp.tool.enabled {
         tracing::debug!("analyze");
-        match run_analyze(config, &[], Some(&mut summaries)) {
+        match run_analyze(config, None, &[], Some(&mut summaries)) {
             Ok(()) => passed.push("analyze"),
             Err(err) => record_check_failure("analyze", err, &mut failed),
         }
@@ -655,19 +682,82 @@ fn run_lint(
     )
 }
 
-pub fn analyze(config: &EviConfig, args: &[String]) -> Result<()> {
-    run_analyze(config, args, None)
+pub fn analyze(config: &EviConfig, sourcemap: Option<&Path>, args: &[String]) -> Result<()> {
+    run_analyze(config, sourcemap, args, None)
+}
+
+/// The sourcemap that analysis reads.
+enum AnalysisSourcemap {
+    /// Made for this run, and deleted with its directory.
+    Temporary(testing::WorkDir),
+    File(PathBuf),
+    /// There is none, or luau-lsp's own arguments name one already.
+    None,
+}
+
+impl AnalysisSourcemap {
+    fn path(&self) -> Option<PathBuf> {
+        match self {
+            Self::Temporary(dir) => Some(dir.0.join("sourcemap.json")),
+            Self::File(path) => Some(path.clone()),
+            Self::None => None,
+        }
+    }
+}
+
+/// Pick the sourcemap for an analysis. The project's own `sourcemap.json` may be
+/// out of date and belongs to the editor, so it is neither read nor written as
+/// long as evi can make another.
+fn analysis_sourcemap(
+    config: &EviConfig,
+    explicit: Option<&Path>,
+    args: &[String],
+) -> Result<AnalysisSourcemap> {
+    let forwarded = tools::luau_lsp::has_flag(args, "--sourcemap")
+        || tools::luau_lsp::has_flag(&config.tools.luau_lsp.tool.args, "--sourcemap");
+    if let Some(path) = explicit {
+        if forwarded {
+            bail!("--sourcemap is also in the arguments for luau-lsp, which takes only one");
+        }
+        if !path.is_file() {
+            bail!("the sourcemap {} does not exist", path.display());
+        }
+        return Ok(AnalysisSourcemap::File(path.to_path_buf()));
+    }
+    if forwarded {
+        return Ok(AnalysisSourcemap::None);
+    }
+    if !config.tools.rojo.enabled || !config.project.rojo_project.exists() {
+        let path = &config.project.sourcemap_path;
+        return Ok(if path.exists() {
+            AnalysisSourcemap::File(path.clone())
+        } else {
+            AnalysisSourcemap::None
+        });
+    }
+
+    let dir = testing::WorkDir(rustudio::scratch_dir()?);
+    let output = dir.0.join("sourcemap.json");
+    quietly(tracing::enabled!(tracing::Level::DEBUG), || {
+        full_sourcemap(config, None, &output)
+    })
+    .context("failed to make a sourcemap for the analysis")?;
+    Ok(AnalysisSourcemap::Temporary(dir))
 }
 
 fn run_analyze(
     config: &EviConfig,
+    sourcemap: Option<&Path>,
     args: &[String],
     summaries: Option<&mut Vec<Summary>>,
 ) -> Result<()> {
+    // Holds on to the temporary file until the analysis is over.
+    let sourcemap = analysis_sourcemap(config, sourcemap, args)?;
+    let sourcemap_path = sourcemap.path();
     let mut full_args = vec!["analyze".to_string()];
-    if config.project.sourcemap_path.exists() {
+    if let Some(path) = &sourcemap_path {
         full_args.push("--sourcemap".to_string());
-        full_args.push(config.project.sourcemap_path.display().to_string());
+        full_args.push(path.display().to_string());
     }
     if args.is_empty() {
         for dir in &config.project.src_dirs {
@@ -685,7 +775,7 @@ fn run_analyze(
     }
     tools::luau_lsp::analyze_with_summaries(
         &config.tools.luau_lsp,
-        &config.project.sourcemap_path,
+        sourcemap_path.as_deref(),
         &config.project.src_dirs,
         args,
         summaries,

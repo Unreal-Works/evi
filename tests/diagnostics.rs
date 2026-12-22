@@ -7,6 +7,7 @@ use std::process::Command;
 /// Runs evi in the example and returns each problem as `path:line severity[code]: message`.
 fn diagnostics(args: &[&str]) -> Vec<String> {
     let output = Command::new(env!("CARGO_BIN_EXE_evi"))
+        .env("EVI_SKIP_LAUNCHER", "1")
         .args(args)
         .current_dir(Path::new(env!("CARGO_MANIFEST_DIR")).join("examples/diagnostics"))
         .env("NO_COLOR", "1")

@@ -99,6 +99,7 @@ impl ProxyState {
                 &project.sourcemap_path.display().to_string(),
                 "--include-non-scripts",
             ])
+            .env(crate::launcher::SKIP_ENV, "1")
             .stdin(Stdio::null())
             .stdout(Stdio::null())
             .stderr(Stdio::inherit())

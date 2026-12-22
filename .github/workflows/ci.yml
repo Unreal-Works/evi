@@ -46,7 +46,6 @@ jobs:
           evi sync --locked
           evi fmt --check
           evi lint
-          evi sourcemap
           evi analyze
           evi check
           evi test

@@ -14,6 +14,8 @@ check the spelling if one has no effect.
 [project]
 name = "roblox-project"
 rojo_project = "default.project.json"
+
+# Where evi sourcemap and evi lsp write
 sourcemap_path = "sourcemap.json"
 
 # Where evi build writes
@@ -215,7 +217,6 @@ The steps of `evi check`:
 [checks]
 fmt = true
 lint = true
-sourcemap = true
 analyze = true
 ```
 
