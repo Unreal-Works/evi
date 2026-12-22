@@ -16,7 +16,8 @@ evi
 
 `evi` alone lists the commands. `evi help <command>` explains one.
 
-This needs a release of evi on GitHub. Until there is one, build it yourself.
+There are builds for Linux (x64), Windows (x64) and macOS (Apple silicon). For anything
+else, build it yourself.
 
 ## Build it yourself
 

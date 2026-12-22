@@ -10,7 +10,8 @@ permissions:
 
 concurrency:
   group: ${{ github.workflow }}-${{ github.ref }}
-  cancel-in-progress: true
+  # On master, a run finishes its release. Pushes in the meantime share the next one.
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
   test:
@@ -50,3 +51,113 @@ jobs:
           evi check
           evi test
           evi test --coverage
+
+  # Versions are year.month.number, where the number starts at 0 every month.
+  version:
+    if: github.event_name == 'push'
+    runs-on: ubuntu-24.04
+    outputs:
+      version: ${{ steps.version.outputs.version }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+      - id: version
+        run: |
+          # Changes to anything else, such as docs, don't need a release.
+          paths=(src native vendor build.rs Cargo.toml Cargo.lock)
+          last=$(git tag --list 'v*' --sort=-v:refname | head -n 1)
+          if [ -n "$last" ]; then
+            if git merge-base --is-ancestor HEAD "$last"; then
+              echo "$last already has this commit." >> "$GITHUB_STEP_SUMMARY"
+              exit
+            fi
+            if git diff --quiet "$last" HEAD -- "${paths[@]}"; then
+              echo "evi is the same as in $last." >> "$GITHUB_STEP_SUMMARY"
+              exit
+            fi
+            git log --format='- %s (%h)' "$last..HEAD" -- "${paths[@]}" > notes.md
+          else
+            echo "First release." > notes.md
+          fi
+          month=$(date -u +%Y.%-m)
+          case "$last" in
+            "v$month."*) version=$month.$((${last##*.} + 1)) ;;
+            *) version=$month.0 ;;
+          esac
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+      - if: steps.version.outputs.version
+        uses: actions/upload-artifact@v7
+        with:
+          name: notes
+          path: notes.md
+
+  build:
+    needs: version
+    if: needs.version.outputs.version
+    strategy:
+      matrix:
+        include:
+          # An older Ubuntu, so that evi also runs on older distros.
+          - os: ubuntu-22.04
+            target: x86_64-unknown-linux-gnu
+          - os: macos-15
+            target: aarch64-apple-darwin
+          - os: windows-2022
+            target: x86_64-pc-windows-msvc
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 60
+    defaults:
+      run:
+        shell: bash
+    env:
+      # The oldest macOS for Apple silicon.
+      MACOSX_DEPLOYMENT_TARGET: "11.0"
+      VERSION: ${{ needs.version.outputs.version }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          submodules: recursive
+      - uses: actions-rust-lang/setup-rust-toolchain@v2
+        with:
+          target: ${{ matrix.target }}
+          # By default, a warning fails the build.
+          build-warnings: warn
+      # Cargo.toml in the repository keeps a placeholder.
+      - run: perl -0pi -e 's/(name = "evi"\r?\nversion = ")[^"]+/${1}$ENV{VERSION}/' Cargo.toml Cargo.lock
+      - uses: taiki-e/upload-rust-binary-action@v1
+        with:
+          bin: evi
+          target: ${{ matrix.target }}
+          build-tool: cargo
+          include: LICENSE,README.md,vendor/jest-roblox/LICENSES,src/testing/coverage/LICENSE-jest-roblox-cli,licenses/rblxsync.txt
+          checksum: sha256
+          locked: true
+          # Only build. The release job uploads once every platform is done, so that
+          # a release never misses files.
+          dry-run: true
+          dry-run-intended: true
+      - run: test "$(target/${{ matrix.target }}/release/evi --version | tr -d '\r')" = "evi $VERSION"
+      - uses: actions/upload-artifact@v7
+        with:
+          name: ${{ matrix.target }}
+          path: evi-${{ matrix.target }}.*
+          if-no-files-found: error
+
+  release:
+    needs: [test, version, build]
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write
+    env:
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: ${{ github.repository }}
+      TAG: v${{ needs.version.outputs.version }}
+    steps:
+      - uses: actions/download-artifact@v8
+        with:
+          path: dist
+          merge-multiple: true
+      - run: |
+          mv dist/notes.md .
+          gh release create "$TAG" dist/* --target "$GITHUB_SHA" --title "$TAG" --notes-file notes.md

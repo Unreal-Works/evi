@@ -1,6 +1,6 @@
 [package]
 name = "evi"
-version = "0.1.0"
+version = "0.1.0"  # placeholder, CI sets the real version for a release
 edition = "2024"
 description = "All in one Roblox toolchain"
 
@@ -42,3 +42,6 @@ wally = { git = "https://github.com/UpliftGames/wally.git", branch = "main" }
 
 [build-dependencies]
 cmake = "0.1"
+
+[profile.release]
+strip = true
