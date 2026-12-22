@@ -8,20 +8,21 @@
   All-in-one Roblox toolchain.
 </p>
 
-## Docs
+## Setup
 
-See the [documentation](https://unreal-works.github.io/evi/) to
-[install evi](https://unreal-works.github.io/evi/install.html),
-[start a project](https://unreal-works.github.io/evi/start.html), set up your
-[editor](https://unreal-works.github.io/evi/editor.html), run
-[tests](https://unreal-works.github.io/evi/test.html), or look up
-[every setting](https://unreal-works.github.io/evi/config.html) in `evi.toml`.
+Read the [documentation](https://unreal-works.github.io/evi/) to learn more.
+
+## Contributing
+
+This project is made specifically for my use case, but I welcome contributions including AI contributions
+as long as the user-facing experience is not compromised.
 
 ## License
 
 Licensed under the [Mozilla Public License Version 2.0](LICENSE).
 
-evi bundles Jest Roblox (MIT, [notices](vendor/jest-roblox/LICENSES)), and its
-coverage is ported from [jest-roblox-cli](https://github.com/christopher-buss/jest-roblox-cli)
-(MIT, [notice](src/testing/coverage/LICENSE-jest-roblox-cli)). `evi rbx` is based on
-[rblxsync](https://github.com/dig1t/rblxsync) (MIT, [notice](licenses/rblxsync.txt)).
+Third party notices:
+
+- Jest Roblox (MIT, [notice](vendor/jest-roblox/LICENSES))
+- [jest-roblox-cli](https://github.com/christopher-buss/jest-roblox-cli) (MIT, [notice](src/testing/coverage/LICENSE-jest-roblox-cli))
+- [rblxsync](https://github.com/dig1t/rblxsync) (MIT, [notice](licenses/rblxsync.txt))
