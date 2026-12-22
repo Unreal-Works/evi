@@ -53,7 +53,9 @@ fn run(config: &EviConfig, install: bool) {
     if install {
         announce(&known, &BTreeSet::new());
     }
-    let mut applied = snapshot();
+    // Files may have changed since the modules were written: finding the content
+    // folders takes a moment, above all in WSL. So always update once.
+    let mut applied = None;
     let mut seen = snapshot();
     for tick in 1u32.. {
         thread::sleep(INTERVAL);
@@ -69,7 +71,7 @@ fn run(config: &EviConfig, install: bool) {
         // Wait until a file that is still being saved stays the same.
         let settled = now == seen;
         seen = now;
-        if !settled || (seen == applied && !moved) {
+        if !settled || (applied.as_ref() == Some(&seen) && !moved) {
             continue;
         }
 
@@ -83,7 +85,7 @@ fn run(config: &EviConfig, install: bool) {
             }
             Err(err) => tracing::error!("assets: {err:#}"),
         }
-        applied = seen.clone();
+        applied = Some(seen.clone());
     }
 }
 
