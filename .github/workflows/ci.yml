@@ -34,17 +34,19 @@ jobs:
           path: ~/.cache/ccache
           key: ccache-${{ hashFiles('native/**', 'vendor/luau-lsp/**') }}
           restore-keys: ccache-
-      - name: Rust tests
-        # Not on the whole job: rust-cache makes CMAKE_* part of its key.
-        env:
+      - env:
           CMAKE_C_COMPILER_LAUNCHER: ccache
           CMAKE_CXX_COMPILER_LAUNCHER: ccache
         run: cargo test --locked
-      - name: Demo tests
-        working-directory: examples/demo
+      - working-directory: examples/demo
         env:
           # GitHub's log viewer shows colors, but isn't a terminal.
           CLICOLOR_FORCE: 1
         run: |
           evi sync --locked
+          evi fmt --check
+          evi lint
+          evi analyze
+          evi check
           evi test
+          evi test --coverage
