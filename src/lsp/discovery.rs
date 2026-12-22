@@ -5,7 +5,8 @@ use std::path::{Path, PathBuf};
 use serde::Deserialize;
 use walkdir::WalkDir;
 
-use crate::tools::luau_lsp::fflag_args;
+use crate::config::LuauLspConfig;
+use crate::tools::luau_lsp::{resolved_fflags, resolved_ignores};
 
 const IGNORED_DIRS: &[&str] = &[
     ".git",
@@ -28,8 +29,10 @@ pub struct DiscoveredProject {
     pub project_file: PathBuf,
     pub sourcemap_path: PathBuf,
     pub sourcemap_file_name: String,
-    /// Normalized FFlag args from the project's `[tools.luau_lsp].args`.
+    /// Normalized FFlag args from the project's `[tools.luau_lsp]` settings.
     pub luau_lsp_flags: Vec<String>,
+    /// Ignore globs from the project's `[tools.luau_lsp]` settings and defaults.
+    pub luau_lsp_ignore: Vec<String>,
 }
 
 #[derive(Debug, Default, Deserialize)]
@@ -42,13 +45,7 @@ struct MinimalEviConfig {
 #[derive(Debug, Default, Deserialize)]
 #[serde(default)]
 struct MinimalToolsConfig {
-    luau_lsp: MinimalToolEntry,
-}
-
-#[derive(Debug, Default, Deserialize)]
-#[serde(default)]
-struct MinimalToolEntry {
-    args: Vec<String>,
+    luau_lsp: LuauLspConfig,
 }
 
 #[derive(Debug, Default, Deserialize)]
@@ -123,7 +120,8 @@ fn detect_project_in_dir(dir: &Path) -> Option<DiscoveredProject> {
                 let project_file = dir.join(&rel_project);
                 if project_file.is_file() {
                     let mut project = build_project(dir, project_file, rel_sourcemap);
-                    project.luau_lsp_flags = fflag_args(&parsed.tools.luau_lsp.args);
+                    project.luau_lsp_flags = resolved_fflags(&parsed.tools.luau_lsp);
+                    project.luau_lsp_ignore = resolved_ignores(&parsed.tools.luau_lsp);
                     return Some(project);
                 }
             }
@@ -187,6 +185,7 @@ fn build_project(dir: &Path, project_file: PathBuf, rel_sourcemap: PathBuf) -> D
     };
     let sourcemap_file_name = rel_sourcemap.to_string_lossy().replace('\\', "/");
 
+    let default_luau = LuauLspConfig::default();
     DiscoveredProject {
         root,
         name,
@@ -194,7 +193,8 @@ fn build_project(dir: &Path, project_file: PathBuf, rel_sourcemap: PathBuf) -> D
         project_file,
         sourcemap_path,
         sourcemap_file_name,
-        luau_lsp_flags: Vec::new(),
+        luau_lsp_flags: resolved_fflags(&default_luau),
+        luau_lsp_ignore: resolved_ignores(&default_luau),
     }
 }
 

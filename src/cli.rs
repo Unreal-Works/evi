@@ -28,7 +28,7 @@ const COMMAND_SECTIONS: &[CommandSection] = &[
     CommandSection {
         title: "project",
         color: AnsiColor::Cyan,
-        commands: &["init", "migrate", "dev", "build", "syncback", "run"],
+        commands: &["init", "dev", "build", "syncback", "run"],
     },
     CommandSection {
         title: "quality",
@@ -207,10 +207,7 @@ pub enum Command {
         minimal: bool,
     },
 
-    /// Move the settings and IDs of Asphalt and rblxsync into evi.toml and evi.lock.
-    Migrate,
-
-    /// Start the development server and optionally sets up Roblox Studio
+    /// Start the development server
     Dev {
         /// Port that Roblox Studio connects to.
         #[arg(long)]
@@ -268,7 +265,7 @@ pub enum Command {
         args: Vec<String>,
     },
 
-    /// Run a Luau script inside the place headlessly.
+    /// Run a Luau script headlessly.
     Run {
         /// Luau script to run. The run ends when it returns or errors.
         script: PathBuf,
@@ -294,7 +291,7 @@ pub enum Command {
         render: bool,
     },
 
-    /// Run the project's Jest tests headlessly.
+    /// Run Luau tests headlessly.
     Test {
         /// Test files or directories to run, or patterns to match their paths.
         filters: Vec<String>,

@@ -180,11 +180,3 @@ Without a terminal, `evi rbx sync` needs `--yes`.
 `evi.lock` remembers what is on Roblox. Assets are listed by their contents, so
 renaming a file never uploads it again. Commit it. If a merge leaves both sides in it,
 evi keeps both.
-
-## Coming from Asphalt or rblxsync
-
-Run `evi migrate` once. It moves the settings to `evi.toml` and the IDs to `evi.lock`,
-so nothing has to be uploaded or made again.
-
-The place that players start in has its settings in `[rbx.game]`. If rblxsync listed it
-as a place too, take it out of `[rbx.places]`.

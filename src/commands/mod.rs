@@ -7,13 +7,9 @@ use anyhow::{Context, Result, bail};
 
 use crate::assets;
 use crate::cli::ToolName;
-use crate::config::{
-    ASSETS_TEMPLATE_START, AssetsConfig, DEFAULT_CONFIG_FILE, EviConfig, ToolEntry,
-    render_default_toml,
-};
+use crate::config::{AssetsConfig, DEFAULT_CONFIG_FILE, EviConfig, ToolEntry, render_default_toml};
 use crate::diagnostics::{self, Severity, Summary};
 use crate::launch::{LaunchTicket, RECONNECT_GRACE_PERIOD};
-use crate::migrate;
 use crate::rojo_bridge;
 use crate::rustudio::{self, RunOutcome, Side};
 use crate::studio;
@@ -39,26 +35,14 @@ pub fn init(force: bool, minimal: bool) -> Result<()> {
         .clone()
         .unwrap_or_else(|| "default.project.json".to_string());
 
-    let mut content = render_default_toml(&cwd_name, &rojo_project);
-    let has_asphalt = Path::new(migrate::ASPHALT_CONFIG).is_file();
-    if has_asphalt {
-        // Asphalt's own settings go there instead.
-        if let Some(start) = content.find(ASSETS_TEMPLATE_START) {
-            content.truncate(start);
-        }
-    }
+    let content = render_default_toml(&cwd_name, &rojo_project);
     fs::write(&target, content).with_context(|| format!("failed to write {}", target.display()))?;
     tracing::info!(path = %target.display(), "created file");
 
     if !minimal && detected_project.is_none() {
         scaffold_starter_project(&cwd_name)?;
     }
-    if !has_asphalt {
-        ignore_in_git(&AssetsConfig::default().output)?;
-    }
-    if migrate::is_needed() {
-        migrate::run()?;
-    }
+    ignore_in_git(&AssetsConfig::default().output)?;
 
     Ok(())
 }
@@ -156,7 +140,7 @@ fn write_if_missing(path: &Path, contents: &str) -> Result<()> {
 }
 
 /// Have Git ignore a file that evi writes, when the project uses Git.
-pub fn ignore_in_git(path: &Path) -> Result<()> {
+fn ignore_in_git(path: &Path) -> Result<()> {
     let gitignore = Path::new(".gitignore");
     if !gitignore.exists() && !Path::new(".git").exists() {
         return Ok(());
@@ -575,7 +559,7 @@ pub fn check(config: &EviConfig, fix: bool) -> Result<()> {
         }
     }
 
-    if config.checks.analyze && config.tools.luau_lsp.enabled {
+    if config.checks.analyze && config.tools.luau_lsp.tool.enabled {
         tracing::debug!("analyze");
         match run_analyze(config, &[], Some(&mut summaries)) {
             Ok(()) => passed.push("analyze"),
@@ -692,7 +676,11 @@ fn run_analyze(
     } else {
         full_args.extend_from_slice(args);
     }
-    if tools::run_override_if_configured(ToolKind::LuauLsp, &config.tools.luau_lsp, &full_args)? {
+    if tools::run_override_if_configured(
+        ToolKind::LuauLsp,
+        &config.tools.luau_lsp.tool,
+        &full_args,
+    )? {
         return Ok(());
     }
     tools::luau_lsp::analyze_with_summaries(
@@ -784,7 +772,7 @@ pub fn plugin(config: &EviConfig, args: &[String]) -> Result<()> {
 }
 
 pub fn lsp(config: &EviConfig, args: &[String]) -> Result<()> {
-    if !config.tools.luau_lsp.enabled {
+    if !config.tools.luau_lsp.tool.enabled {
         anyhow::bail!("tool 'luau-lsp' is disabled in evi.toml");
     }
 
@@ -802,8 +790,11 @@ pub fn lsp(config: &EviConfig, args: &[String]) -> Result<()> {
                 full_args.push(arg.clone());
             }
         }
-        if tools::run_override_if_configured(ToolKind::LuauLsp, &config.tools.luau_lsp, &full_args)?
-        {
+        if tools::run_override_if_configured(
+            ToolKind::LuauLsp,
+            &config.tools.luau_lsp.tool,
+            &full_args,
+        )? {
             return Ok(());
         }
         return tools::luau_lsp::run_raw(&config.tools.luau_lsp, &full_args);
@@ -814,6 +805,5 @@ pub fn lsp(config: &EviConfig, args: &[String]) -> Result<()> {
 
 pub async fn tool(config: &EviConfig, name: ToolName, args: &[String]) -> Result<()> {
     let kind = ToolKind::from_cli(name);
-    let entry = kind.entry(&config.tools);
-    tools::run_tool(kind, entry, args).await
+    tools::run_tool(kind, &config.tools, args).await
 }

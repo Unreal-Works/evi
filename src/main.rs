@@ -6,7 +6,6 @@ mod diagnostics;
 mod launch;
 mod lock;
 mod lsp;
-mod migrate;
 mod rbx;
 mod rojo_bridge;
 mod rustudio;
@@ -62,7 +61,6 @@ async fn run(cli: Cli) -> Result<()> {
     prepare_modules(&cli.command, &config)?;
 
     match cli.command {
-        Command::Migrate => migrate::run(),
         Command::Init { force, minimal } => commands::init(force, minimal),
         Command::Dev {
             port,

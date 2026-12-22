@@ -221,45 +221,6 @@ fn a_path_to_a_local_asset_is_never_published() {
     assert_eq!(sent(&roblox).len(), before);
 }
 
-#[test]
-fn migrate_takes_over_the_game_and_its_places() {
-    let project = project("[project]\nname = \"game\"\n");
-    project.write(
-        "rblxsync.yml",
-        "universe:\n  id: 5\n  name: My Game\n  max_players: 12\n  private_server_cost: free\n  \
-         playable_devices: [Computer, phone]\n  genre: rpg\n  icon: logo.png\n\
-         assets_dir: store\nthumbnails:\n  game_page:\n    - image: a.png\n      alt_text: A\n\
-         environments:\n  dev:\n    universe: { id: 6, name: null, max_players: 2 }\n    \
-         name_prefix: \"[dev] \"\n\
-         places:\n  - place_id: 51\n    ids: { dev: 61 }\n    name: Lobby\n    server_size: 40\n    \
-         file_path: build/lobby.rbxl\n    publish: true\n",
-    );
-    project.write("store/logo.png", PNG);
-    project.write("store/a.png", PNG);
-    let output = project.run(&["migrate"]);
-    assert!(output.status.success(), "{}", text(&output));
-    assert!(text(&output).contains("universe.name"), "{}", text(&output));
-    let config = project.read("evi.toml");
-    for line in [
-        "playable_devices = [\"computer\", \"phone\"]",
-        "private_server_cost = 0",
-        "file = \"build/lobby.rbxl\"",
-        "name_prefix = \"[dev] \"",
-        "game.max_players = 2",
-        "icon = \"store/logo.png\"",
-        "{ image = \"store/a.png\", alt_text = \"A\" }",
-    ] {
-        assert!(config.contains(line), "{line} is not in {config}");
-    }
-    let lock = project.read("evi.lock");
-    assert!(
-        lock.contains("id = 51") && lock.contains("id = 61"),
-        "{lock}"
-    );
-    let shown = text(&project.run(&["rbx", "check", "--env", "dev"]));
-    assert!(shown.contains("[dev] My Game"), "{shown}");
-}
-
 const PICTURES: &str = r#"
 [rbx]
 universe = 5

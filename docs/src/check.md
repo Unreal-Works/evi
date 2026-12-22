@@ -30,15 +30,16 @@ Formatting and linting use `stylua.toml` and `selene.toml`, as StyLua and selene
 The Roblox standard library is part of evi, so `std = "roblox"` works without a
 download.
 
-Settings for the type checker go in `evi.toml`:
+The type checker uses the new Luau type solver, ignores Wally package folders, and
+picks up `.luaurc` at the project root by default. You can override any of those in
+`evi.toml`:
 
 ```toml
 [tools.luau_lsp]
-args = [
-  "--ignore=**/Packages/**",
-  "--base-luaurc=.luaurc",
-  "--flag:LuauSolverV2=true", # the new type solver
-]
+solver = "old"                 # "new" (default) or "old"
+ignore = ["**/Generated/**"]   # added to the default package ignores
+base_luaurc = ".luaurc"        # set to "" to disable auto-detection
+fflags = { LuauFlag = true }
 ```
 
 `evi check` can skip a step:

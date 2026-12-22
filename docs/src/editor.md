@@ -27,9 +27,9 @@ the path of your `evi` program.
 
 You don't need the StyLua and selene extensions next to it.
 
-Of the arguments in `[tools.luau_lsp]`, the editor only gets each `--flag`. The others
-have settings of their own in the extension: `luau-lsp.ignoreGlobs` for `--ignore`, and
-`luau-lsp.server.baseLuaurc` for `--base-luaurc`.
+`evi lsp` picks up `solver`, `fflags`, `ignore`, and `base_luaurc` from
+`[tools.luau_lsp]` in `evi.toml` (as well as `--flag` entries in `args`), so the editor
+and `evi check` stay in sync without duplicating those settings in VS Code.
 
 ## With the extension's own server
 

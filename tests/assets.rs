@@ -164,40 +164,6 @@ fn dev_follows_the_assets_folder() {
     }
 }
 
-#[test]
-fn migrate_takes_over_asphalt() {
-    let project = Project::empty();
-    project.write("evi.toml", "[project]\nname = \"game\"\n");
-    project.write("assets/svg/logo.svg", SVG.replace('\n', "\r\n"));
-    project.write("assets/coin.png", PNG);
-    project.write(
-        "asphalt.toml",
-        "[creator]\ntype = \"group\"\nid = 7\n[codegen]\nstyle = \"nested\"\n\
-         [inputs.assets]\npath = \"assets/**/*\"\noutput_path = \"src/shared\"\n",
-    );
-    let entries: String = [("assets/coin.png", 1), ("assets/svg/logo.svg", 2)]
-        .iter()
-        .map(|(path, id)| {
-            let hash = blake3_hex(&fs::read(project.path(path)).expect("asset"));
-            format!("[inputs.assets.{hash}]\nasset_id = {id}\n")
-        })
-        .collect();
-    project.write("asphalt.lock.toml", format!("version = 2\n{entries}"));
-    project.succeed(&["migrate"]);
-
-    // The same files with the line endings of any other computer.
-    project.write("assets/svg/logo.svg", SVG);
-    project.write(
-        "default.project.json",
-        "{\"name\":\"game\",\"tree\":{\"$path\":\"src\"}}",
-    );
-    project.succeed(&["build", "-o", "build/game.rbxmx"]);
-    let place = project.read("build/game.rbxmx");
-    assert!(place.contains("[\"coin.png\"] = \"rbxassetid://1\""));
-    assert!(place.contains("[\"logo.svg\"] = \"rbxassetid://2\""));
-    assert!(!project.run(&["migrate"]).status.success(), "only once");
-}
-
 /// Rustudio stands in for Studio here: it loads the same `rbxasset://` paths.
 #[test]
 fn rustudio_loads_local_assets() {

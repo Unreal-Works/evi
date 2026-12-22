@@ -4,8 +4,6 @@
 Roblox Studio. It can play a place without a window or a graphics card, so evi uses it
 to run [tests](test.md) and scripts, also on Linux and in [CI](ci.md).
 
-It isn't Roblox's own engine. Check in Studio before you publish.
-
 ## Install
 
 evi doesn't include it. With mise:

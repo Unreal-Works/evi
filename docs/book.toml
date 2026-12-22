@@ -7,5 +7,6 @@ language = "en"
 create-missing = false
 
 [output.html]
+site-url = "/evi/"
 git-repository-url = "https://github.com/Unreal-Works/evi"
 edit-url-template = "https://github.com/Unreal-Works/evi/edit/master/docs/{path}"

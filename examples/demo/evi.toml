@@ -42,11 +42,7 @@ args = []
 
 [tools.luau_lsp]
 enabled = true
-args = [
-  "--ignore=**/Packages/**",
-  "--base-luaurc=.luaurc",
-  "--flag:LuauSolverV2=true",
-]
+args = []
 
 [tools.stylua]
 enabled = true

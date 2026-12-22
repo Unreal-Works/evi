@@ -5,14 +5,13 @@ use std::fs;
 use std::path::Path;
 
 use anyhow::{Context, Result, bail};
-use toml_edit::{Array, DocumentMut, Item as TomlItem, Table, value};
+use toml_edit::{Array, DocumentMut, InlineTable, Item as TomlItem, Table, value};
 
 use super::api::Client;
 use super::items::{Icons, Item, Kind, wanted};
 use super::{UNIVERSE_HINT, count, explain, key, refresh};
-use crate::config::{EviConfig, GameConfig, PassConfig, ProductConfig, RbxConfig};
+use crate::config::{Creator, EviConfig, GameConfig, PassConfig, ProductConfig, RbxConfig};
 use crate::lock::{Field, Fields, LOCK_FILE, Lock, Synced};
-use crate::migrate::{self, key_for};
 use crate::testing::style::Style;
 
 /// Add everything that `path` doesn't have yet. What it has stays as it is.
@@ -53,9 +52,9 @@ pub async fn import(config: &EviConfig, path: &Path, universe: Option<u64>) -> R
     let game = client.game(universe).await.map_err(explain)?;
     let start = game.start;
     if let Some(owner) = game.owner {
-        migrate::set_creator(&mut document, owner);
+        set_creator(&mut document, owner);
     }
-    let section = migrate::rbx(&mut document);
+    let section = rbx_section(&mut document);
     if section.get("universe").is_none() {
         section["universe"] = value(universe as i64);
     }
@@ -223,5 +222,74 @@ fn count_of(kind: Kind, number: usize) -> String {
     match kind {
         Kind::Pass if number > 1 => format!("{number} passes"),
         kind => count(number, kind.noun()),
+    }
+}
+
+/// Add a section at the end, below any comments that are there.
+fn append(document: &mut DocumentMut, name: &str, mut table: Table) {
+    let trailing = document.trailing().as_str().unwrap_or_default().trim();
+    let prefix = if trailing.is_empty() {
+        "\n".to_string()
+    } else {
+        format!("\n{trailing}\n\n")
+    };
+    document.set_trailing("");
+    table.decor_mut().set_prefix(prefix);
+    document[name] = TomlItem::Table(table);
+}
+
+/// The section, made if it isn't there.
+fn rbx_section(document: &mut DocumentMut) -> &mut TomlItem {
+    if !document.contains_key("rbx") {
+        append(document, "rbx", Table::new());
+    }
+    &mut document["rbx"]
+}
+
+fn set_creator(document: &mut DocumentMut, creator: Creator) {
+    let rbx = rbx_section(document);
+    // An ID of 0 is only a placeholder.
+    if creator.id == 0 || rbx.get("creator").is_some() {
+        return;
+    }
+    let owner = creator.to_string();
+    let kind = owner.split(':').next().unwrap_or_default();
+    let mut table = InlineTable::new();
+    table.insert("type", kind.into());
+    table.insert("id", (creator.id as i64).into());
+    rbx["creator"] = value(table);
+}
+
+/// A short key for evi.toml, such as `shard_pouch` for "Shard Pouch!".
+fn key_for(name: &str, taken: &mut HashSet<String>) -> String {
+    let words: Vec<String> = name
+        .split(|c: char| !c.is_ascii_alphanumeric() && c != '\'')
+        .map(|word| word.replace('\'', "").to_lowercase())
+        .filter(|word| !word.is_empty())
+        .collect();
+    let base = match words.is_empty() {
+        true => "item".to_string(),
+        false => words.join("_"),
+    };
+    let mut key = base.clone();
+    let mut count = 1;
+    while !taken.insert(key.clone()) {
+        count += 1;
+        key = format!("{base}_{count}");
+    }
+    key
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn keys_are_short_and_different() {
+        let mut taken = HashSet::new();
+        let mut key = |name| key_for(name, &mut taken);
+        assert_eq!(key("Shard Pouch!"), "shard_pouch");
+        assert_eq!(key("Shard  pouch"), "shard_pouch_2");
+        assert_eq!(key("Dad's 2x Coins"), "dads_2x_coins");
     }
 }

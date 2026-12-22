@@ -69,7 +69,7 @@ impl ToolKind {
             ToolKind::Rojo => &tools.rojo,
             ToolKind::Selene => &tools.selene,
             ToolKind::Wally => &tools.wally,
-            ToolKind::LuauLsp => &tools.luau_lsp,
+            ToolKind::LuauLsp => &tools.luau_lsp.tool,
             ToolKind::Stylua => &tools.stylua,
         }
     }
@@ -120,7 +120,8 @@ pub fn run_override_if_configured(
 
 /// Dispatch a tool invocation directly to the built-in library, or run an
 /// explicit override binary if configured in evi.toml.
-pub async fn run_tool(kind: ToolKind, entry: &ToolEntry, args: &[String]) -> Result<()> {
+pub async fn run_tool(kind: ToolKind, tools: &ToolsConfig, args: &[String]) -> Result<()> {
+    let entry = kind.entry(tools);
     if run_override_if_configured(kind, entry, args)? {
         return Ok(());
     }
@@ -129,7 +130,7 @@ pub async fn run_tool(kind: ToolKind, entry: &ToolEntry, args: &[String]) -> Res
         ToolKind::Rojo => rojo::run_raw(entry, args),
         ToolKind::Selene => selene::run_raw(entry, args),
         ToolKind::Wally => wally::run_raw(entry, args),
-        ToolKind::LuauLsp => luau_lsp::run_raw(entry, args),
+        ToolKind::LuauLsp => luau_lsp::run_raw(&tools.luau_lsp, args),
         ToolKind::Stylua => stylua::run_raw(entry, args),
     }
 }

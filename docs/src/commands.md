@@ -16,11 +16,6 @@ Make `evi.toml` and a small game to start from. See [Start a project](start.md).
 - `--force`: replace an `evi.toml` that is already there.
 - `--minimal`: only write `evi.toml`.
 
-## evi migrate
-
-Move the settings and IDs of Asphalt and rblxsync into `evi.toml` and `evi.lock`. See
-[Coming from Asphalt or rblxsync](rbx.md#coming-from-asphalt-or-rblxsync).
-
 ## evi dev
 
 Serve the project to Studio. See [Develop in Studio](dev.md).

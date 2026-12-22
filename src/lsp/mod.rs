@@ -18,7 +18,7 @@ use crate::lsp::discovery::{
 use crate::lsp::document::{
     DocumentStore, PositionEncoding, Range, byte_offset_to_position, position_to_byte_offset,
 };
-use crate::tools::luau_lsp::{fflag_args, fflag_pair, materialize_roblox_definitions};
+use crate::tools::luau_lsp::{fflag_pair, materialize_roblox_definitions, resolved_fflags};
 use crate::tools::selene::{SeleneRunner, Severity};
 use crate::tools::stylua::{StyluaRange, StyluaRunner};
 
@@ -71,7 +71,7 @@ impl ProxyState {
             selene_diags: HashMap::new(),
             rojo_enabled: config.tools.rojo.enabled,
             exe_path,
-            config_flags: fflag_args(&config.tools.luau_lsp.args),
+            config_flags: resolved_fflags(&config.tools.luau_lsp),
         }
     }
 
@@ -171,7 +171,10 @@ impl ProxyState {
         // The editor sends FFlags in initializationOptions, and luau-lsp applies
         // those over command-line flags. Write evi.toml's flags there so the
         // editor type-checks with the same flags as `evi analyze`.
-        let sources = std::iter::once(("evi.toml", self.config_flags.as_slice())).chain(
+        let include_cwd =
+            discovered.is_empty() || Path::new(crate::config::DEFAULT_CONFIG_FILE).is_file();
+        let cwd_source = include_cwd.then_some(("evi.toml", self.config_flags.as_slice()));
+        let sources = cwd_source.into_iter().chain(
             discovered
                 .iter()
                 .map(|p| (p.name.as_str(), p.luau_lsp_flags.as_slice())),
@@ -374,6 +377,25 @@ impl ProxyState {
                         Value::String(project.sourcemap_file_name.clone()),
                     );
                 }
+                let mut ignore_globs: Vec<String> = obj
+                    .get("ignoreGlobs")
+                    .and_then(Value::as_array)
+                    .map(|items| {
+                        items
+                            .iter()
+                            .filter_map(|v| v.as_str().map(str::to_string))
+                            .collect()
+                    })
+                    .unwrap_or_else(|| vec!["**/_Index/**".to_string()]);
+                for glob in &project.luau_lsp_ignore {
+                    if !ignore_globs.contains(glob) {
+                        ignore_globs.push(glob.clone());
+                    }
+                }
+                obj.insert(
+                    "ignoreGlobs".to_string(),
+                    Value::Array(ignore_globs.into_iter().map(Value::String).collect()),
+                );
                 *value = Value::Object(obj);
             } else if self.container_uris.contains(uri) {
                 let mut obj = value.as_object().cloned().unwrap_or_default();

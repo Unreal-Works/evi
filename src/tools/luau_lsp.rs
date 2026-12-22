@@ -6,7 +6,7 @@ use std::sync::Mutex;
 
 use anyhow::{Context, Result};
 
-use crate::config::ToolEntry;
+use crate::config::LuauLspConfig;
 use crate::diagnostics::{self, Diagnostic, FileId, Label, Reporter, Severity, Summary};
 use crate::tools::ToolExitError;
 
@@ -360,6 +360,12 @@ extern "C" fn evi_luau_lsp_log_flush() {
     });
 }
 
+pub const DEFAULT_IGNORE_GLOBS: &[&str] = &[
+    "**/Packages/**",
+    "**/ServerPackages/**",
+    "**/DevPackages/**",
+];
+
 /// Normalize the FFlag-related arguments out of a luau-lsp argument list.
 ///
 /// `--flag:KEY=VALUE`, `--flag=KEY=VALUE` and `--flag KEY=VALUE` are all
@@ -390,6 +396,25 @@ pub fn fflag_args(args: &[String]) -> Vec<String> {
     out
 }
 
+/// Return all arguments that are not FFlag arguments.
+fn non_fflag_args(args: &[String]) -> Vec<String> {
+    let mut out = Vec::new();
+    let mut iter = args.iter();
+    while let Some(arg) = iter.next() {
+        if arg == "--flag" {
+            let _ = iter.next();
+        } else if arg.starts_with("--flag:")
+            || arg.starts_with("--flag=")
+            || arg == "--no-flags-enabled"
+        {
+            continue;
+        } else {
+            out.push(arg.clone());
+        }
+    }
+    out
+}
+
 /// Split a normalized `--flag:KEY=VALUE` argument into `(KEY, VALUE)`.
 pub fn fflag_pair(arg: &str) -> Option<(&str, &str)> {
     let (name, value) = arg.strip_prefix("--flag:")?.split_once('=')?;
@@ -397,12 +422,118 @@ pub fn fflag_pair(arg: &str) -> Option<(&str, &str)> {
     (!name.is_empty()).then_some((name, value.trim()))
 }
 
-pub fn run_raw(entry: &ToolEntry, extra_args: &[String]) -> Result<()> {
+/// Resolve the effective FFlag arguments for a luau-lsp configuration.
+///
+/// Precedence from lowest to highest: `solver`, `fflags`, and raw FFlag entries
+/// in `args`.
+pub fn resolved_fflags(config: &LuauLspConfig) -> Vec<String> {
+    let mut flags: Vec<(String, String)> = vec![(
+        "LuauSolverV2".to_string(),
+        config.solver.as_flag_value().to_string(),
+    )];
+    let mut no_flags_enabled = false;
+
+    let mut set_flag = |key: &str, value: String| {
+        if let Some((_, existing)) = flags.iter_mut().find(|(k, _)| k == key) {
+            *existing = value;
+        } else {
+            flags.push((key.to_string(), value));
+        }
+    };
+
+    for (key, value) in &config.fflags {
+        let key = key.trim();
+        if !key.is_empty() {
+            set_flag(key, value.as_flag_string());
+        }
+    }
+
+    for arg in fflag_args(&config.tool.args) {
+        if arg == "--no-flags-enabled" {
+            no_flags_enabled = true;
+        } else if let Some((key, value)) = fflag_pair(&arg) {
+            set_flag(key, value.to_string());
+        }
+    }
+
+    let mut out: Vec<String> = flags
+        .into_iter()
+        .map(|(k, v)| format!("--flag:{k}={v}"))
+        .collect();
+    if no_flags_enabled {
+        out.push("--no-flags-enabled".to_string());
+    }
+    out
+}
+
+/// Resolve the effective ignore globs, combining default Wally package ignores
+/// with any user-configured globs.
+pub fn resolved_ignores(config: &LuauLspConfig) -> Vec<String> {
+    let mut globs: Vec<String> = DEFAULT_IGNORE_GLOBS
+        .iter()
+        .map(|g| (*g).to_string())
+        .collect();
+    for glob in &config.ignore {
+        if !globs.contains(glob) {
+            globs.push(glob.clone());
+        }
+    }
+    globs
+}
+
+/// Resolve the base `.luaurc` path, auto-detecting `.luaurc` in `project_root`
+/// when `base_luaurc` is not explicitly configured. An empty `base_luaurc`
+/// disables auto-detection.
+pub fn resolved_base_luaurc(config: &LuauLspConfig, project_root: &Path) -> Option<PathBuf> {
+    if let Some(configured) = &config.base_luaurc {
+        if configured.as_os_str().is_empty() {
+            return None;
+        }
+        return Some(
+            if configured.is_absolute() || project_root == Path::new(".") {
+                configured.clone()
+            } else {
+                project_root.join(configured)
+            },
+        );
+    }
+
+    let candidate = if project_root == Path::new(".") {
+        PathBuf::from(".luaurc")
+    } else {
+        project_root.join(".luaurc")
+    };
+    candidate.is_file().then_some(candidate)
+}
+
+fn has_flag(args: &[String], name: &str) -> bool {
+    let prefix_eq = format!("{name}=");
+    let prefix_colon = format!("{name}:");
+    args.iter()
+        .any(|arg| arg == name || arg.starts_with(&prefix_eq) || arg.starts_with(&prefix_colon))
+}
+
+fn explicit_ignore_globs(args: &[String]) -> Vec<String> {
+    let mut out = Vec::new();
+    let mut iter = args.iter();
+    while let Some(arg) = iter.next() {
+        if arg == "--ignore" {
+            if let Some(val) = iter.next() {
+                out.push(val.clone());
+            }
+        } else if let Some(val) = arg.strip_prefix("--ignore=") {
+            out.push(val.to_string());
+        }
+    }
+    out
+}
+
+pub fn run_raw(entry: &LuauLspConfig, extra_args: &[String]) -> Result<()> {
     run_raw_with_summaries(entry, extra_args, "luau-lsp", None)
 }
 
 pub fn run_raw_with_summaries(
-    entry: &ToolEntry,
+    entry: &LuauLspConfig,
     extra_args: &[String],
     label: &'static str,
     summaries: Option<&mut Vec<Summary>>,
@@ -412,6 +543,7 @@ pub fn run_raw_with_summaries(
     // (e.g. for CI problem matchers), so only render frames otherwise.
     let render = is_analyze
         && !entry
+            .tool
             .args
             .iter()
             .chain(extra_args.iter())
@@ -437,20 +569,25 @@ pub fn run_raw_with_summaries(
     result
 }
 
-fn run_cli(entry: &ToolEntry, extra_args: &[String]) -> Result<()> {
-    let mut raw_args = Vec::with_capacity(1 + entry.args.len() + extra_args.len());
+fn run_cli(entry: &LuauLspConfig, extra_args: &[String]) -> Result<()> {
+    let mut raw_args = Vec::with_capacity(1 + entry.tool.args.len() + extra_args.len() + 4);
     raw_args.push(CString::new("luau-lsp")?);
     // luau-lsp expects flags after subcommands like analyze, lsp, and require-graph.
     if let Some((first, rest)) = extra_args.split_first() {
         if matches!(first.as_str(), "analyze" | "lsp" | "require-graph") {
             raw_args.push(CString::new(first.as_str())?);
             // Configured args are usually written for `analyze` (e.g. --ignore),
-            // which the `lsp` subcommand rejects; only FFlags carry over.
-            let configured = if first == "lsp" {
-                fflag_args(&entry.args)
+            // which the `lsp` subcommand rejects; only FFlags and base-luaurc carry over.
+            let mut configured = resolved_fflags(entry);
+            if first == "lsp" {
+                if !has_flag(rest, "--base-luaurc") {
+                    if let Some(luaurc) = resolved_base_luaurc(entry, Path::new(".")) {
+                        configured.push(format!("--base-luaurc={}", luaurc.display()));
+                    }
+                }
             } else {
-                entry.args.clone()
-            };
+                configured.extend(non_fflag_args(&entry.tool.args));
+            }
             // argparse rejects a repeated `--no-flags-enabled` (the editor client
             // passes it too), so keep only the first occurrence.
             let mut seen_no_flags = false;
@@ -464,12 +601,12 @@ fn run_cli(entry: &ToolEntry, extra_args: &[String]) -> Result<()> {
                 raw_args.push(CString::new(arg.as_str())?);
             }
         } else {
-            for arg in entry.args.iter().chain(extra_args.iter()) {
+            for arg in entry.tool.args.iter().chain(extra_args.iter()) {
                 raw_args.push(CString::new(arg.as_str())?);
             }
         }
     } else {
-        for arg in &entry.args {
+        for arg in &entry.tool.args {
             raw_args.push(CString::new(arg.as_str())?);
         }
     }
@@ -488,7 +625,7 @@ fn run_cli(entry: &ToolEntry, extra_args: &[String]) -> Result<()> {
 }
 
 pub fn analyze_with_summaries(
-    entry: &ToolEntry,
+    entry: &LuauLspConfig,
     sourcemap: &Path,
     src_dirs: &[PathBuf],
     extra_args: &[String],
@@ -496,14 +633,27 @@ pub fn analyze_with_summaries(
 ) -> Result<()> {
     let mut args = vec!["analyze".to_string()];
 
-    let has_definitions = entry
-        .args
-        .iter()
-        .chain(extra_args.iter())
-        .any(|arg| arg == "--definitions" || arg.starts_with("--definitions="));
+    let has_definitions =
+        has_flag(&entry.tool.args, "--definitions") || has_flag(extra_args, "--definitions");
     if !has_definitions {
         let defs_path = materialize_roblox_definitions()?;
         args.push(format!("--definitions={}", defs_path.display()));
+    }
+
+    let has_base_luaurc =
+        has_flag(&entry.tool.args, "--base-luaurc") || has_flag(extra_args, "--base-luaurc");
+    if !has_base_luaurc {
+        if let Some(luaurc) = resolved_base_luaurc(entry, Path::new(".")) {
+            args.push(format!("--base-luaurc={}", luaurc.display()));
+        }
+    }
+
+    let mut existing_ignores = explicit_ignore_globs(&entry.tool.args);
+    existing_ignores.extend(explicit_ignore_globs(extra_args));
+    for glob in resolved_ignores(entry) {
+        if !existing_ignores.contains(&glob) {
+            args.push(format!("--ignore={glob}"));
+        }
     }
 
     if sourcemap.exists() {
@@ -574,6 +724,86 @@ mod tests {
         );
         assert_eq!(fflag_pair("--flag:Broken"), None);
         assert_eq!(fflag_pair("--no-flags-enabled"), None);
+    }
+
+    #[test]
+    fn resolves_default_and_overridden_fflags() {
+        let mut config = LuauLspConfig::default();
+        assert_eq!(
+            resolved_fflags(&config),
+            strings(&["--flag:LuauSolverV2=true"])
+        );
+
+        config.solver = crate::config::LuauSolver::Old;
+        assert_eq!(
+            resolved_fflags(&config),
+            strings(&["--flag:LuauSolverV2=false"])
+        );
+
+        config.fflags.insert(
+            "LuauSolverV2".to_string(),
+            crate::config::FflagValue::Bool(true),
+        );
+        config
+            .fflags
+            .insert("LuauExtra".to_string(), crate::config::FflagValue::Int(3));
+        assert_eq!(
+            resolved_fflags(&config),
+            strings(&["--flag:LuauSolverV2=true", "--flag:LuauExtra=3"])
+        );
+
+        config.tool.args = strings(&["--flag:LuauSolverV2=false", "--no-flags-enabled"]);
+        assert_eq!(
+            resolved_fflags(&config),
+            strings(&[
+                "--flag:LuauSolverV2=false",
+                "--flag:LuauExtra=3",
+                "--no-flags-enabled",
+            ])
+        );
+    }
+
+    #[test]
+    fn resolves_default_and_custom_ignores() {
+        let mut config = LuauLspConfig::default();
+        assert_eq!(
+            resolved_ignores(&config),
+            strings(&[
+                "**/Packages/**",
+                "**/ServerPackages/**",
+                "**/DevPackages/**",
+            ])
+        );
+
+        config.ignore = strings(&["**/Packages/**", "**/Generated/**"]);
+        assert_eq!(
+            resolved_ignores(&config),
+            strings(&[
+                "**/Packages/**",
+                "**/ServerPackages/**",
+                "**/DevPackages/**",
+                "**/Generated/**",
+            ])
+        );
+    }
+
+    #[test]
+    fn resolves_base_luaurc_defaults_and_opt_out() {
+        let demo_dir = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("examples/demo");
+        let mut config = LuauLspConfig::default();
+        assert_eq!(
+            resolved_base_luaurc(&config, &demo_dir),
+            Some(demo_dir.join(".luaurc"))
+        );
+
+        config.base_luaurc = Some(PathBuf::from(""));
+        assert_eq!(resolved_base_luaurc(&config, &demo_dir), None);
+
+        config.base_luaurc = Some(PathBuf::from("custom.luaurc"));
+        assert_eq!(
+            resolved_base_luaurc(&config, &demo_dir),
+            Some(demo_dir.join("custom.luaurc"))
+        );
     }
 
     #[test]

@@ -280,3 +280,21 @@ enabled = true
 # More arguments for the tool
 args = []
 ```
+
+`tools.luau_lsp` also has settings of its own, shared between `evi analyze` and
+`evi lsp`:
+
+```toml
+[tools.luau_lsp]
+# "new" (default) or "old"
+solver = "new"
+
+# Extra globs to ignore, added to Packages, ServerPackages and DevPackages
+ignore = []
+
+# Base .luaurc file. Auto-detected from .luaurc if present; set to "" to disable
+# base_luaurc = ".luaurc"
+
+# Extra Luau FFlags
+# fflags = { SomeFlag = true }
+```

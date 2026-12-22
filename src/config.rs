@@ -9,9 +9,6 @@ use serde::{Deserialize, Serialize};
 
 pub const DEFAULT_CONFIG_FILE: &str = "evi.toml";
 
-/// First line of the template from where on it is about assets.
-pub const ASSETS_TEMPLATE_START: &str = "# Files in this folder are ready to use in Studio";
-
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
 #[serde(default)]
 pub struct EviConfig {
@@ -574,8 +571,54 @@ pub struct ToolsConfig {
     pub rojo: ToolEntry,
     pub selene: ToolEntry,
     pub wally: ToolEntry,
-    pub luau_lsp: ToolEntry,
+    pub luau_lsp: LuauLspConfig,
     pub stylua: ToolEntry,
+}
+
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum LuauSolver {
+    #[default]
+    New,
+    Old,
+}
+
+impl LuauSolver {
+    pub fn as_flag_value(self) -> &'static str {
+        match self {
+            Self::New => "true",
+            Self::Old => "false",
+        }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(untagged)]
+pub enum FflagValue {
+    Bool(bool),
+    Int(i64),
+    Str(String),
+}
+
+impl FflagValue {
+    pub fn as_flag_string(&self) -> String {
+        match self {
+            Self::Bool(b) => b.to_string(),
+            Self::Int(i) => i.to_string(),
+            Self::Str(s) => s.clone(),
+        }
+    }
+}
+
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+#[serde(default)]
+pub struct LuauLspConfig {
+    #[serde(flatten)]
+    pub tool: ToolEntry,
+    pub solver: LuauSolver,
+    pub ignore: Vec<String>,
+    pub base_luaurc: Option<PathBuf>,
+    pub fflags: BTreeMap<String, FflagValue>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -817,5 +860,37 @@ mod tests {
             parsed.rustudio.bin.as_deref(),
             Some(Path::new("/opt/rustudio/rustudio"))
         );
+    }
+
+    #[test]
+    fn luau_lsp_defaults_and_typed_options() {
+        let parsed: EviConfig = toml::from_str("[project]\nname = \"demo\"\n").expect("parse");
+        assert!(parsed.tools.luau_lsp.tool.enabled);
+        assert_eq!(parsed.tools.luau_lsp.solver, LuauSolver::New);
+        assert!(parsed.tools.luau_lsp.ignore.is_empty());
+        assert!(parsed.tools.luau_lsp.base_luaurc.is_none());
+        assert!(parsed.tools.luau_lsp.fflags.is_empty());
+
+        let parsed: EviConfig = toml::from_str(
+            r#"
+[tools.luau_lsp]
+solver = "old"
+ignore = ["**/Generated/**"]
+base_luaurc = "custom.luaurc"
+fflags = { LuauFlagA = true, LuauFlagB = 42, LuauFlagC = "custom" }
+"#,
+        )
+        .expect("parse");
+        let luau = &parsed.tools.luau_lsp;
+        assert!(luau.tool.enabled);
+        assert_eq!(luau.solver, LuauSolver::Old);
+        assert_eq!(luau.ignore, vec!["**/Generated/**"]);
+        assert_eq!(
+            luau.base_luaurc.as_deref(),
+            Some(Path::new("custom.luaurc"))
+        );
+        assert_eq!(luau.fflags["LuauFlagA"].as_flag_string(), "true");
+        assert_eq!(luau.fflags["LuauFlagB"].as_flag_string(), "42");
+        assert_eq!(luau.fflags["LuauFlagC"].as_flag_string(), "custom");
     }
 }

@@ -8,36 +8,14 @@
   All-in-one Roblox toolchain.
 </p>
 
-## Setup
-
-[mise](https://mise.jdx.dev/) is recommended to install evi:
-
-```toml
-[tools]
-"github:Unreal-Works/evi" = "latest"
-"github:rustudio-org/rustudio" = "latest" # recommended for headless testing
-```
-
-```sh
-mise install
-```
-
-Until the first release, [build it yourself](docs/src/install.md#build-it-yourself).
-
-Then start a game and open it in Studio:
-
-```sh
-evi init
-evi dev --open
-```
-
-`evi` lists the other commands.
-
 ## Docs
 
-The [docs](docs/src/SUMMARY.md) cover each command, [editor setup](docs/src/editor.md),
-[testing](docs/src/test.md), and [every setting](docs/src/config.md) in `evi.toml`.
-`mise run docs` opens them in your browser.
+See the [documentation](https://unreal-works.github.io/evi/) to
+[install evi](https://unreal-works.github.io/evi/install.html),
+[start a project](https://unreal-works.github.io/evi/start.html), set up your
+[editor](https://unreal-works.github.io/evi/editor.html), run
+[tests](https://unreal-works.github.io/evi/test.html), or look up
+[every setting](https://unreal-works.github.io/evi/config.html) in `evi.toml`.
 
 ## License
 

@@ -52,7 +52,3 @@ output = "src/shared/assets.luau"
 folders.
 
 IDs are kept in [`evi.lock`](rbx.md#evilock).
-
-## Coming from Asphalt
-
-See [Coming from Asphalt or rblxsync](rbx.md#coming-from-asphalt-or-rblxsync).
