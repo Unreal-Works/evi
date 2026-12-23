@@ -1,12 +1,12 @@
 local RunService = game:GetService("RunService")
 
-local Charm = require("../../../modules/Charm")
-local fishingStore = require("../../shared/stores/fishingStore")
-local mutations = require("../../shared/constants/mutations")
-local pools = require("../../shared/constants/pools")
-local remotes = require("../../shared/remotes")
-local rods = require("../../shared/constants/rods")
-local stats = require("../../shared/stats")
+local Charm = require("@Charm")
+local fishingStore = require("@shared/stores/fishingStore")
+local mutations = require("@shared/constants/mutations")
+local pools = require("@shared/constants/pools")
+local remotes = require("@shared/remotes")
+local rods = require("@shared/constants/rods")
+local stats = require("@shared/stats")
 
 type FisherLuring = fishingStore.FisherLuring
 

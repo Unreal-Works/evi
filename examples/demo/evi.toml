@@ -1,6 +1,10 @@
 [project]
 name = "fishing-minigame"
 
+[aliases]
+Lyra = "modules/Lyra"
+Vide = "modules/Vide"
+
 [studio]
 auto_open = true
 

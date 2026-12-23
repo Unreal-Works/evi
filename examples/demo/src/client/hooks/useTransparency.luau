@@ -1,4 +1,4 @@
-local Vide = require("../../../modules/Vide")
+local Vide = require("@Vide")
 
 local function useTransparency(...: number | () -> number): () -> number
 	local values = { ... }

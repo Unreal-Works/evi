@@ -1,9 +1,9 @@
 local Players = game:GetService("Players")
 
-local CharmSync = require("../../../modules/CharmSync")
-local appStore = require("../stores/appStore")
-local fishingStore = require("../../shared/stores/fishingStore")
-local remotes = require("../../shared/remotes")
+local CharmSync = require("@CharmSync")
+local appStore = require("@client/stores/appStore")
+local fishingStore = require("@shared/stores/fishingStore")
+local remotes = require("@shared/remotes")
 
 CharmSync.client.addSignals({
 	fishing = fishingStore.setFishers,

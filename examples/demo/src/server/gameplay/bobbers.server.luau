@@ -1,8 +1,8 @@
 local Players = game:GetService("Players")
 
-local Charm = require("../../../modules/Charm")
-local fishingStore = require("../../shared/stores/fishingStore")
-local pools = require("../../shared/constants/pools")
+local Charm = require("@Charm")
+local fishingStore = require("@shared/stores/fishingStore")
+local pools = require("@shared/constants/pools")
 
 type Fisher = fishingStore.Fisher
 

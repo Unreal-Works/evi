@@ -1,6 +1,6 @@
 local RunService = game:GetService("RunService")
 
-local Vide = require("../../../modules/Vide")
+local Vide = require("@Vide")
 local useEventListener = require("./useEventListener")
 
 type Timer = {

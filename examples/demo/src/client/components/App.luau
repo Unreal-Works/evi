@@ -3,8 +3,8 @@ local CastMeter = require("./CastMeter")
 local FishingBar = require("./FishingBar")
 local HoldButton = require("./HoldButton")
 local ShakeButton = require("./ShakeButton")
-local Vide = require("../../../modules/Vide")
-local px = require("../utils/px")
+local Vide = require("@Vide")
+local px = require("@client/utils/px")
 
 local create = Vide.create
 

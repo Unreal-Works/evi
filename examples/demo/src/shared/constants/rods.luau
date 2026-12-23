@@ -1,4 +1,4 @@
-local attribute = require("../utils/attribute")
+local attribute = require("@shared/utils/attribute")
 export type RodInfo = {
 	name: string,
 	description: string,

@@ -1,4 +1,4 @@
-local objects = require("../utils/objects")
+local objects = require("@shared/utils/objects")
 
 export type MutationInfo = {
 	name: string,

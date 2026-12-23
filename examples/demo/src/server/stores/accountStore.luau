@@ -1,6 +1,6 @@
-local Charm = require("../../../modules/Charm")
-local objects = require("../../shared/utils/objects")
-local types = require("../../shared/types")
+local Charm = require("@Charm")
+local objects = require("@shared/utils/objects")
+local types = require("@shared/types")
 
 export type Account = types.Account
 

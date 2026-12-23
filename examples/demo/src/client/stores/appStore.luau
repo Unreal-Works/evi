@@ -1,8 +1,8 @@
 local Players = game:GetService("Players")
 
-local Charm = require("../../../modules/Charm")
-local fishingStore = require("../../shared/stores/fishingStore")
-local types = require("../../shared/types")
+local Charm = require("@Charm")
+local fishingStore = require("@shared/stores/fishingStore")
+local types = require("@shared/types")
 
 export type FisherReeling = fishingStore.FisherReeling
 

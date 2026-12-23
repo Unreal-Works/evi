@@ -1,5 +1,5 @@
-local Vide = require("../../../modules/Vide")
-local rods = require("../../shared/constants/rods")
+local Vide = require("@Vide")
+local rods = require("@shared/constants/rods")
 local useCharacter = require("./useCharacter")
 local useEventListener = require("./useEventListener")
 

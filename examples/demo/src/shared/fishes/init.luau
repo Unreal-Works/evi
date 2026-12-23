@@ -1,5 +1,5 @@
 local constants = require("@self/constants")
-local mutations = require("./constants/mutations")
+local mutations = require("@shared/constants/mutations")
 local types = require("@self/types")
 
 export type Fish = types.Fish

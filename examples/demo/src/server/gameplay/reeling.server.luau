@@ -1,12 +1,12 @@
 local Players = game:GetService("Players")
 
-local Charm = require("../../../modules/Charm")
-local accounts = require("../accounts")
-local fishes = require("../../shared/fishes")
-local fishingStore = require("../../shared/stores/fishingStore")
-local remotes = require("../../shared/remotes")
-local replay = require("../../shared/replay")
-local rods = require("../../shared/constants/rods")
+local Charm = require("@Charm")
+local accounts = require("@server/accounts")
+local fishes = require("@shared/fishes")
+local fishingStore = require("@shared/stores/fishingStore")
+local remotes = require("@shared/remotes")
+local replay = require("@shared/replay")
+local rods = require("@shared/constants/rods")
 
 type FisherReeling = fishingStore.FisherReeling
 type MinigameOptions = replay.MinigameOptions

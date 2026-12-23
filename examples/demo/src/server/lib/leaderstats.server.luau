@@ -1,8 +1,8 @@
 local Players = game:GetService("Players")
 
-local Charm = require("../../../modules/Charm")
-local accountStore = require("../stores/accountStore")
-local types = require("../../shared/types")
+local Charm = require("@Charm")
+local accountStore = require("@server/stores/accountStore")
+local types = require("@shared/types")
 
 type Account = types.Account
 

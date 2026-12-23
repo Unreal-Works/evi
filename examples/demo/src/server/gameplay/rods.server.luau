@@ -1,8 +1,8 @@
-local Charm = require("../../../modules/Charm")
-local fishingStore = require("../../shared/stores/fishingStore")
-local observers = require("../../shared/utils/observers")
-local remotes = require("../../shared/remotes")
-local rods = require("../../shared/constants/rods")
+local Charm = require("@Charm")
+local fishingStore = require("@shared/stores/fishingStore")
+local observers = require("@shared/utils/observers")
+local remotes = require("@shared/remotes")
+local rods = require("@shared/constants/rods")
 
 local function connectRod(player: Player, rodId: string?): (() -> ())?
 	if not rodId then

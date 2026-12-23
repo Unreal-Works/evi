@@ -1,4 +1,4 @@
-local Vide = require("../../../modules/Vide")
+local Vide = require("@Vide")
 
 local cleanup = Vide.cleanup
 local derive = Vide.derive

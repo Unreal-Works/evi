@@ -1,10 +1,10 @@
 local Button = require("./Button")
-local Vide = require("../../../modules/Vide")
-local VideCharm = require("../../../modules/VideCharm")
-local appStore = require("../stores/appStore")
-local inputStore = require("../stores/inputStore")
-local remotes = require("../../shared/remotes")
-local useSpringFrom = require("../hooks/useSpringFrom")
+local Vide = require("@Vide")
+local VideCharm = require("@VideCharm")
+local appStore = require("@client/stores/appStore")
+local inputStore = require("@client/stores/inputStore")
+local remotes = require("@shared/remotes")
+local useSpringFrom = require("@client/hooks/useSpringFrom")
 
 local show = Vide.show
 local source = Vide.source

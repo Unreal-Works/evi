@@ -5,7 +5,7 @@
 
 local RunService = game:GetService("RunService")
 
-local gt = require("../../../modules/gt")
+local gt = require("@gt")
 
 export type Event<Args...> = {
 	FireServer: (self: Event<Args...>, Args...) -> (),

@@ -1,7 +1,7 @@
 local TextChatService = game:GetService("TextChatService")
 
-local fishes = require("../../shared/fishes")
-local remotes = require("../../shared/remotes")
+local fishes = require("@shared/fishes")
+local remotes = require("@shared/remotes")
 
 type Fish = fishes.Fish
 

@@ -1,6 +1,6 @@
-local Charm = require("../../../modules/Charm")
-local fishes = require("../fishes")
-local objects = require("../utils/objects")
+local Charm = require("@Charm")
+local fishes = require("@shared/fishes")
+local objects = require("@shared/utils/objects")
 
 type Fish = fishes.Fish
 

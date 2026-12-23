@@ -1,10 +1,10 @@
 local ReplicatedStorage = game:GetService("ReplicatedStorage")
 
 local JestGlobals = require(ReplicatedStorage.Jest.JestGlobals)
-local fishes = require("../fishes")
-local minigame = require("../minigame")
-local replay = require("../replay")
-local rods = require("../constants/rods")
+local fishes = require("@shared/fishes")
+local minigame = require("@shared/minigame")
+local replay = require("@shared/replay")
+local rods = require("@shared/constants/rods")
 
 local describe, expect, it = JestGlobals.describe, JestGlobals.expect, JestGlobals.it
 

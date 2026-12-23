@@ -1,6 +1,6 @@
-local Vide = require("../../../modules/Vide")
-local fonts = require("../utils/fonts")
-local px = require("../utils/px")
+local Vide = require("@Vide")
+local fonts = require("@client/utils/fonts")
+local px = require("@client/utils/px")
 
 local action = Vide.action
 local create = Vide.create

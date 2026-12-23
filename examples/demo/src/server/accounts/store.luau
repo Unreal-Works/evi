@@ -6,10 +6,10 @@
 local Players = game:GetService("Players")
 local RunService = game:GetService("RunService")
 
-local Lyra = require("../../../modules/Lyra")
-local accountStore = require("../stores/accountStore")
+local Lyra = require("@Lyra")
+local accountStore = require("@server/stores/accountStore")
 local schema = require("./schema")
-local types = require("../../shared/types")
+local types = require("@shared/types")
 
 type Account = types.Account
 

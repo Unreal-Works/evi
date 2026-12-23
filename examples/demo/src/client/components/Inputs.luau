@@ -1,9 +1,9 @@
-local Vide = require("../../../modules/Vide")
-local VideCharm = require("../../../modules/VideCharm")
-local appStore = require("../stores/appStore")
-local inputStore = require("../stores/inputStore")
-local objects = require("../../shared/utils/objects")
-local useRod = require("../hooks/useRod")
+local Vide = require("@Vide")
+local VideCharm = require("@VideCharm")
+local appStore = require("@client/stores/appStore")
+local inputStore = require("@client/stores/inputStore")
+local objects = require("@shared/utils/objects")
+local useRod = require("@client/hooks/useRod")
 
 local create = Vide.create
 local useSignalState = VideCharm.useSignalState

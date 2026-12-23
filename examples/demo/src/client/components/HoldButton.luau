@@ -1,10 +1,10 @@
 local Button = require("./Button")
-local Vide = require("../../../modules/Vide")
-local VideCharm = require("../../../modules/VideCharm")
-local appStore = require("../stores/appStore")
-local inputStore = require("../stores/inputStore")
-local px = require("../utils/px")
-local usePreferredInput = require("../hooks/usePreferredInput")
+local Vide = require("@Vide")
+local VideCharm = require("@VideCharm")
+local appStore = require("@client/stores/appStore")
+local inputStore = require("@client/stores/inputStore")
+local px = require("@client/utils/px")
+local usePreferredInput = require("@client/hooks/usePreferredInput")
 
 local show = Vide.show
 local useSignalState = VideCharm.useSignalState

@@ -1,6 +1,6 @@
-local fishes = require("../../shared/fishes")
-local gt = require("../../../modules/gt")
-local types = require("../../shared/types")
+local fishes = require("@shared/fishes")
+local gt = require("@gt")
+local types = require("@shared/types")
 
 type Fish = fishes.Fish
 type Account = types.Account

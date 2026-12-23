@@ -1,4 +1,4 @@
-local Vide = require("../../../modules/Vide")
+local Vide = require("@Vide")
 
 type SpringSettings<T> = ({
 	position: T?,

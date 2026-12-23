@@ -1,6 +1,6 @@
 local Players = game:GetService("Players")
 
-local accountStore = require("../stores/accountStore")
+local accountStore = require("@server/stores/accountStore")
 local store = require("./store")
 
 Players.PlayerAdded:Connect(function(player)

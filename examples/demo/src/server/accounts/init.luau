@@ -1,9 +1,9 @@
 local HttpService = game:GetService("HttpService")
 
-local fishes = require("../shared/fishes")
-local objects = require("../shared/utils/objects")
+local fishes = require("@shared/fishes")
+local objects = require("@shared/utils/objects")
 local store = require("@self/store")
-local types = require("../shared/types")
+local types = require("@shared/types")
 
 type Fish = fishes.Fish
 type Account = types.Account

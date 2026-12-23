@@ -1,9 +1,9 @@
-local Charm = require("../../../modules/Charm")
-local accountStore = require("../stores/accountStore")
-local accounts = require("../accounts")
-local attribute = require("../../shared/utils/attribute")
-local fishes = require("../../shared/fishes")
-local observers = require("../../shared/utils/observers")
+local Charm = require("@Charm")
+local accountStore = require("@server/stores/accountStore")
+local accounts = require("@server/accounts")
+local attribute = require("@shared/utils/attribute")
+local fishes = require("@shared/fishes")
+local observers = require("@shared/utils/observers")
 
 type Fish = fishes.Fish
 

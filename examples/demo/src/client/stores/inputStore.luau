@@ -1,4 +1,4 @@
-local Vide = require("../../../modules/Vide")
+local Vide = require("@Vide")
 
 local castRod = Vide.source(false)
 local shakeRod = Vide.source(false)

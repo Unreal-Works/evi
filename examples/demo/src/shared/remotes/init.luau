@@ -1,5 +1,5 @@
-local fishes = require("./fishes")
-local gt = require("../../modules/gt")
+local fishes = require("@shared/fishes")
+local gt = require("@gt")
 local lib = require("@self/lib")
 
 return {
