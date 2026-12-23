@@ -75,6 +75,8 @@ paths. See [Test](test.md).
 - `--run-scripts`: run the game's own scripts too.
 - `-p`, `--project <FILE>`: the project file.
 - `--timeout <SECONDS>`: stop after this long, instead of `test.timeout`.
+- `--script-timeout <SECONDS>`: stop a test that goes this long without a yield, instead of
+  `test.script_timeout`.
 
 ## evi check
 

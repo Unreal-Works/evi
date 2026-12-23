@@ -75,8 +75,10 @@ _G.__EVI_TEST_SERVICES = {
 	FileSystemService = FileSystemService,
 }
 
--- Roblox stops a script that goes 10 seconds without a yield. Jest only yields
--- between files, so without a break now and then, that would be the limit for all
+-- Roblox stops a script that goes too long without a yield, by default 10 seconds.
+game:GetService("ScriptContext"):SetTimeout(options.scriptTimeout)
+
+-- Jest only yields between files, so without a break now and then, that would be the limit for all
 -- tests of a file together.
 local BREAK_INTERVAL = 0.25
 -- Roblox also limits how often deferred threads can defer another one in a row.
@@ -162,8 +164,11 @@ RunService.Heartbeat:Connect(function()
 	end
 end)
 
-local SCRIPT_TIMEOUT = "Script timeout: exhausted allowed execution time. "
-	.. "Roblox stops a script that goes too long without a yield, such as task.wait()."
+local SCRIPT_TIMEOUT = string.format(
+	"Script timeout: exhausted allowed execution time. This ran for %g seconds without a yield, "
+		.. "such as task.wait(). Raise test.script_timeout or pass --script-timeout",
+	options.scriptTimeout
+)
 
 -- What Jest is busy with, in case the run doesn't finish.
 local running: { file: string?, test: { string }? } = {}

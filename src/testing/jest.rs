@@ -92,6 +92,8 @@ pub struct RunnerOptions {
     pub ci: bool,
     /// Seconds after which the runner gives up.
     pub timeout: f32,
+    /// Seconds that a script can go without a yield.
+    pub script_timeout: f32,
 }
 
 /// Make sure the place holds a Jest, and return its `Jest` module.

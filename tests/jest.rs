@@ -466,6 +466,11 @@ fn runs_that_cannot_finish_say_why() {
     project
         .evi(&["test", "--timeout", "3"])
         .expect(1, &["src/shared/Stuck.spec.luau was still loading"]);
+    // The script limit is longer than the run may take.
+    project.write("src/shared/Stuck.spec.luau", "while true do end\n");
+    project
+        .evi(&["test", "--timeout", "3"])
+        .expect(1, &["without a yield"]);
 }
 
 #[test]
@@ -519,10 +524,11 @@ fn a_test_that_never_yields_fails_without_the_rest() {
             ),
         ],
     );
-    let run = project.evi(&["test"]);
+    let run = project.evi(&["test", "--script-timeout", "2"]);
     run.expect(
         1,
         &[
+            "This ran for 2 seconds without a yield",
             "FAIL  src/shared/Endless.spec.luau > a loop > never ends",
             SCRIPT_TIMEOUT,
             "src/shared/Endless.spec.luau:5",
@@ -559,6 +565,7 @@ fn hooks_and_files_that_never_yield_fail_too() {
             ),
         ],
     );
+    project.write("evi.toml", "[test]\nscript_timeout = 2\n");
     project.evi(&["test"]).expect(
         1,
         &[
@@ -576,17 +583,37 @@ fn quick_tests_can_take_long_together() {
     if !has_rustudio() {
         return;
     }
-    // Together they take longer than the 10 seconds that a script gets.
+    // Together they take longer than a script gets.
     let project = Project::new(
         "long",
         &[(
             "src/shared/Long.spec.luau",
             &spec(
-                "for part = 1, 8 do\n    it(\"part \" .. part, function()\n        \
+                "for part = 1, 4 do\n    it(\"part \" .. part, function()\n        \
                  local started = os.clock()\n        \
                  while os.clock() - started < 1.5 do end\n    end)\nend",
             ),
         )],
     );
-    project.evi(&["test"]).expect(0, &["Tests  8 passed (8)"]);
+    project
+        .evi(&["test", "--script-timeout", "3"])
+        .expect(0, &["Tests  4 passed (4)"]);
+}
+
+#[test]
+fn a_slow_test_gets_longer_than_in_roblox() {
+    if !has_rustudio() {
+        return;
+    }
+    let project = Project::new(
+        "slow",
+        &[(
+            "src/shared/Slow.spec.luau",
+            &spec(
+                "it(\"takes 12 seconds\", function()\n    local started = os.clock()\n    \
+                 while os.clock() - started < 12 do end\nend)",
+            ),
+        )],
+    );
+    project.evi(&["test"]).expect(0, &["Tests  1 passed (1)"]);
 }

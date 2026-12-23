@@ -230,8 +230,11 @@ analyze = true
 # Where evi puts the bundled Jest (or a file passed to jest)
 jest_path = ["ReplicatedStorage", "Jest"]
 
-# Seconds
+# Seconds that all tests together can take
 timeout = 60
+
+# Seconds that a test can go without a yield
+script_timeout = 30
 
 # Also run the game's own scripts
 run_scripts = false

@@ -32,8 +32,8 @@ use crate::tools::ToolExitError;
 const RUNNER: &str = include_str!("runner.luau");
 
 /// Seconds that the runner gets to report a timeout before Rustudio stops the
-/// run. A script can keep it waiting for 10.
-const TIMEOUT_GRACE: f32 = 15.0;
+/// run, on top of how long a script can keep it waiting.
+const TIMEOUT_GRACE: f32 = 5.0;
 
 pub struct TestArgs {
     pub filters: Vec<String>,
@@ -59,6 +59,11 @@ pub fn run(config: &EviConfig, args: &TestArgs) -> Result<()> {
     if settings.timeout.is_nan() || settings.timeout <= 0.0 {
         bail!("the test timeout must be a positive number of seconds");
     }
+    if settings.script_timeout.is_nan() || settings.script_timeout <= 0.0 {
+        bail!("the script timeout must be a positive number of seconds");
+    }
+    // The runner can't end the run while a script keeps it waiting.
+    let script_timeout = settings.script_timeout.min(settings.timeout);
     // Fail before building when there is nothing to run the tests in.
     rustudio::discover(&config.rustudio)
         .context("evi test runs Jest in Rustudio, which has to be installed")?;
@@ -106,6 +111,7 @@ pub fn run(config: &EviConfig, args: &TestArgs) -> Result<()> {
         update_snapshot: args.update_snapshot,
         ci: args.ci,
         timeout: settings.timeout,
+        script_timeout,
     };
     jest::add_support(&mut place, jest, &options)?;
     if style::Style::stderr().color {
@@ -122,7 +128,7 @@ pub fn run(config: &EviConfig, args: &TestArgs) -> Result<()> {
             place: place_path,
             script: PathBuf::from("evi test"),
             side: Side::Server,
-            timeout: settings.timeout + TIMEOUT_GRACE,
+            timeout: settings.timeout + script_timeout + TIMEOUT_GRACE,
             render: false,
             verbose: args.verbose,
         },

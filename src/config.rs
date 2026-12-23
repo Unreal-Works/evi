@@ -154,6 +154,8 @@ pub struct TestConfig {
     pub jest_path: Vec<String>,
     /// Seconds of Play before the run is stopped.
     pub timeout: f32,
+    /// Seconds that a test can go without a yield before it is stopped.
+    pub script_timeout: f32,
     /// Let the game's own scripts run alongside the tests.
     pub run_scripts: bool,
     pub coverage: CoverageConfig,
@@ -165,6 +167,7 @@ impl Default for TestConfig {
             jest: None,
             jest_path: crate::testing::jest::default_path(),
             timeout: 60.0,
+            script_timeout: 30.0,
             run_scripts: false,
             coverage: CoverageConfig::default(),
         }
@@ -731,6 +734,7 @@ args = []
 # jest = "game.ReplicatedStorage.DevPackages.Jest"
 jest_path = ["ReplicatedStorage", "Jest"]
 timeout = 60
+script_timeout = 30
 run_scripts = false
 
 [test.coverage]
@@ -778,6 +782,7 @@ mod tests {
         assert!(parsed.test.jest.is_none());
         assert_eq!(parsed.test.jest_path, ["ReplicatedStorage", "Jest"]);
         assert_eq!(parsed.test.timeout, 60.0);
+        assert_eq!(parsed.test.script_timeout, 30.0);
         assert_eq!(
             parsed.test.coverage.reporters,
             [CoverageReporter::Text, CoverageReporter::Lcov]
