@@ -8,6 +8,7 @@ use std::io::{self, Write as _};
 use std::time::Duration;
 
 use crate::diagnostics::plural;
+use crate::rustudio;
 use crate::testing::highlight;
 use crate::testing::results::{Results, Status, Test, TestFile};
 use crate::testing::style::{Style, strip_ansi};
@@ -739,14 +740,16 @@ fn mentioned_place(message: &[String], names: &ModuleNames) -> Option<Frame> {
     })
 }
 
-/// Whether a line of a stack trace is inside Jest or one of its packages.
+/// Whether a line of a stack trace is inside Jest, one of its packages or
+/// evi's runner.
 fn is_package_frame(line: &str) -> bool {
     parse_frame(line.trim()).is_some_and(|frame| is_package(&frame.path))
 }
 
 fn is_package(module: &str) -> bool {
-    !module.contains(char::is_whitespace)
-        && (module.contains("._Index.") || module.contains(".node_modules."))
+    module == rustudio::HARNESS
+        || !module.contains(char::is_whitespace)
+            && (module.contains("._Index.") || module.contains(".node_modules."))
 }
 
 /// Jest wraps `print` and `warn` in mocks, so Rustudio names the mock as the
@@ -756,6 +759,22 @@ pub fn clean_output(text: &str) -> String {
         Some((line, origin)) if is_package_frame(origin) => line.to_string(),
         _ => text.to_string(),
     }
+}
+
+/// Whether a line of the Output comes from Jest or the runner because Roblox
+/// stopped a test that didn't yield. Threads that the project started itself
+/// don't count.
+pub fn is_stopped_test(text: &str) -> bool {
+    let text = strip_ansi(text);
+    // Jest's own time limit for the test still runs out.
+    if text.contains("Unhandled Promise rejection") {
+        return text.contains("Exceeded timeout of") && text.contains("callAsyncCircusFn");
+    }
+    text.contains("Script timeout: exhausted allowed execution time")
+        && text
+            .lines()
+            .filter_map(|line| line.trim().strip_prefix("Script '")?.split_once('\''))
+            .all(|(script, _)| is_package(script))
 }
 
 #[cfg(test)]
@@ -808,7 +827,7 @@ mod tests {
         .expect("report");
         match report {
             Report::Results(results) => results,
-            Report::Error(error) => panic!("{error}"),
+            other => panic!("unexpected {other:?}"),
         }
     }
 
@@ -984,5 +1003,21 @@ mod tests {
             usual_colors("\x1b[38;5;90m\x1b[48;5;225m- a\x1b[49m\x1b[39m"),
             "\x1b[32m- a\x1b[39m"
         );
+    }
+
+    #[test]
+    fn only_timeouts_of_the_tests_themselves_are_left_out() {
+        let timeout = |script: &str| {
+            format!(
+                "[Server] Script timeout: exhausted allowed execution time\n    Stack Begin\n    \
+                 Script '{script}', Line 178 - function runExecutor\n    Stack End"
+            )
+        };
+        assert!(is_stopped_test(&timeout(
+            "ReplicatedStorage.Jest._Index.Promise"
+        )));
+        assert!(is_stopped_test(&timeout("harness")));
+        assert!(!is_stopped_test(&timeout("ReplicatedStorage.Shared.Shop")));
+        assert!(!is_stopped_test("[Server] Unhandled Promise rejection: no"));
     }
 }

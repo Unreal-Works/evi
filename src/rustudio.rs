@@ -303,8 +303,8 @@ impl RunOutcome {
 
 const END_OK: &str = "evi:ok";
 const END_ERROR_PREFIX: &str = "evi:error\n";
-/// Rustudio names `--luau` chunks after the harness.
-const HARNESS_CHUNK: &str = "harness:";
+/// Rustudio's name for `--luau` chunks.
+pub const HARNESS: &str = "harness";
 /// Name of the LocalScript that carries a client-side script.
 const CLIENT_SCRIPT_NAME: &str = "EviRunScript";
 
@@ -381,7 +381,7 @@ fn long_string_level(text: &str) -> String {
 
 /// Point chunk names in Rustudio's output back at the user's script file.
 fn rename_chunks(text: &str, script_name: &str) -> String {
-    let renamed = text.replace(HARNESS_CHUNK, &format!("{script_name}:"));
+    let renamed = text.replace(&format!("{HARNESS}:"), &format!("{script_name}:"));
     let marker = format!(".{CLIENT_SCRIPT_NAME}:");
     let mut out = String::with_capacity(renamed.len());
     let mut rest = renamed.as_str();

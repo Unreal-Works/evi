@@ -44,6 +44,15 @@ evi test -u
 With `--ci`, a missing snapshot fails the test instead of being written. That is the
 default where the `CI` environment variable is set, as on GitHub Actions.
 
+## Time limits
+
+Roblox stops a script that runs for 10 seconds without a yield, such as `task.wait()`.
+A test that does so fails, and the rest still run. evi yields between tests, so many
+quick tests can take longer than that together.
+
+A run that isn't done after 60 seconds stops too, and evi names the test that was
+still running. [`timeout`](config.md#tests-and-coverage) changes how long a run can take.
+
 ## Jest's options
 
 Jest's own options go in a `jest.config.luau` next to the tests:

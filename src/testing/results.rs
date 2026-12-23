@@ -1,6 +1,7 @@
 //! What the runner reports.
 
 use std::collections::HashMap;
+use std::fmt;
 
 use serde::Deserialize;
 
@@ -13,6 +14,19 @@ pub enum Report {
     Results(Results),
     /// Jest itself could not run.
     Error(String),
+    /// The run took longer than it may.
+    TimedOut(Running),
+}
+
+/// What Jest was busy with.
+#[derive(Debug, Default, Deserialize)]
+#[serde(default)]
+pub struct Running {
+    /// Missing until Jest gets to its first file.
+    pub file: Option<String>,
+    /// The titles of the test, or those around a hook and which one it is.
+    /// Missing while the file loads.
+    pub test: Option<Vec<String>>,
 }
 
 #[derive(Debug, Default, Deserialize)]
@@ -94,6 +108,22 @@ pub struct Snapshots {
     pub removed: u32,
 }
 
+impl fmt::Display for Running {
+    fn fmt(&self, f: &mut fmt::Formatter) -> fmt::Result {
+        let Some(file) = &self.file else {
+            return f.write_str("Jest was still looking for tests");
+        };
+        f.write_str(file)?;
+        let Some(test) = &self.test else {
+            return f.write_str(" was still loading");
+        };
+        for title in test {
+            write!(f, " > {title}")?;
+        }
+        f.write_str(" was still running")
+    }
+}
+
 impl Status {
     /// Whether the test was left out on purpose.
     pub fn skipped(self) -> bool {
@@ -148,5 +178,27 @@ mod tests {
         assert!(results.files[0].skipped());
         results.files.pop();
         assert!(results.passed());
+    }
+
+    #[test]
+    fn a_run_that_takes_too_long_names_what_it_was_at() {
+        // Roblox encodes an empty table as a list.
+        for (running, expected) in [
+            ("[]", "Jest was still looking for tests"),
+            (
+                r#"{ "file": "a.spec.luau" }"#,
+                "a.spec.luau was still loading",
+            ),
+            (
+                r#"{ "file": "a.spec.luau", "test": ["a loop", "ends"] }"#,
+                "a.spec.luau > a loop > ends was still running",
+            ),
+        ] {
+            let report = serde_json::from_str(&format!(r#"{{ "timedOut": {running} }}"#));
+            let Ok(Report::TimedOut(running)) = report else {
+                panic!("unexpected {report:?}");
+            };
+            assert_eq!(running.to_string(), expected);
+        }
     }
 }
