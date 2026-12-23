@@ -1,31 +1,8 @@
 [project]
 name = "fishing-minigame"
-rojo_project = "default.project.json"
-sourcemap_path = "sourcemap.json"
-build_output = "build/game.rbxl"
-src_dirs = ["src"]
-# place_file = "build/game.rbxl"
 
 [studio]
 auto_open = true
-auto_connect = true
-# bin = "vinegar"
-args = []
-
-[bridge]
-enabled = true
-listen_host = "127.0.0.1"
-listen_port = 34872
-upstream_port = 34873
-format_on_write = false
-lint_on_sync = false
-intercept_open = true
-syncback = true
-
-[checks]
-fmt = true
-lint = true
-analyze = true
 
 [fmt]
 sort_requires = { enabled = true }
@@ -35,23 +12,3 @@ incorrect_standard_library_use = "allow"
 shadowing = "allow"
 mixed_table = "allow"
 undefined_variable = "allow"
-
-[tools.rojo]
-enabled = true
-args = []
-
-[tools.selene]
-enabled = true
-args = []
-
-[tools.wally]
-enabled = true
-args = []
-
-[tools.luau_lsp]
-enabled = true
-args = []
-
-[tools.stylua]
-enabled = true
-args = []
