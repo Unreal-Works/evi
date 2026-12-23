@@ -7,8 +7,9 @@ use anyhow::{Result, bail};
 use asphalt::asset::AssetType;
 
 use super::scan::AssetFile;
-use super::{Assets, content, in_parallel, list_lines};
+use super::{Assets, content, list_lines};
 use crate::config::EviConfig;
+use crate::parallel;
 
 /// Roblox's limit for one file. Videos have their own, much higher one.
 const MAX_SIZE: usize = 20 * 1024 * 1024;
@@ -76,7 +77,7 @@ pub fn status(config: &EviConfig) -> Result<Status> {
     }
 
     let fonts = content::fonts_for(missing.iter().map(|(file, _, _)| *file));
-    let prepared = in_parallel(&missing, |(file, bleed, _)| {
+    let prepared = parallel::map(&missing, |(file, bleed, _)| {
         let asset = content::prepare(file, *bleed, &fonts)?;
         if asset.data.len() > MAX_SIZE && !matches!(asset.ty, AssetType::Video(_)) {
             bail!("it is larger than 20 MB, which is Roblox's limit");

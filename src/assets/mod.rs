@@ -16,9 +16,6 @@ mod watch;
 
 use std::fs;
 use std::path::Path;
-use std::sync::Mutex;
-use std::sync::atomic::{AtomicUsize, Ordering};
-use std::thread;
 
 use anyhow::{Context, Result, bail};
 
@@ -262,30 +259,6 @@ fn list_lines(mut lines: Vec<String>) -> String {
         lines.push(format!("  and {rest} more"));
     }
     lines.join("\n")
-}
-
-/// Do `work` for every item on all cores. The results are in the same order.
-fn in_parallel<T: Sync, R: Send>(items: &[T], work: impl Fn(&T) -> R + Sync) -> Vec<R> {
-    let next = AtomicUsize::new(0);
-    let results: Vec<Mutex<Option<R>>> = items.iter().map(|_| Mutex::new(None)).collect();
-    let workers = thread::available_parallelism().map_or(1, |count| count.get());
-    thread::scope(|scope| {
-        for _ in 0..workers.min(items.len()) {
-            scope.spawn(|| {
-                loop {
-                    let index = next.fetch_add(1, Ordering::Relaxed);
-                    let Some(item) = items.get(index) else {
-                        break;
-                    };
-                    *results[index].lock().unwrap() = Some(work(item));
-                }
-            });
-        }
-    });
-    results
-        .into_iter()
-        .map(|result| result.into_inner().unwrap().expect("every item was done"))
-        .collect()
 }
 
 /// Write a generated Luau module in the project's own style, or `evi check`

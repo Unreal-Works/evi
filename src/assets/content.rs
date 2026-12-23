@@ -13,8 +13,8 @@ use anyhow::{Context, Result};
 use asphalt::asset::Asset;
 use resvg::usvg::fontdb;
 
-use super::in_parallel;
 use super::scan::AssetFile;
+use crate::parallel;
 
 /// Folder inside the content folder that belongs to evi.
 const FOLDER: &str = "evi";
@@ -88,7 +88,7 @@ pub fn install(copies: &[LocalCopy], content_dirs: &[PathBuf]) -> usize {
     }
 
     let fonts = fonts_for(missing.iter().map(|(copy, _)| copy.file));
-    in_parallel(&missing, |(copy, targets)| {
+    parallel::map(&missing, |(copy, targets)| {
         match write_copy(copy, targets, &fonts) {
             Ok(()) => 1,
             Err(err) => {

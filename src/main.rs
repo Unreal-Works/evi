@@ -8,6 +8,7 @@ mod launch;
 mod launcher;
 mod lock;
 mod lsp;
+mod parallel;
 mod rbx;
 mod rojo_bridge;
 mod rustudio;

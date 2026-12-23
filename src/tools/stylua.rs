@@ -13,7 +13,7 @@ use walkdir::WalkDir;
 
 use crate::config::{StyleSections, ToolEntry};
 use crate::diagnostics::{self, Diagnostic, FileId, Label, Reporter, Summary};
-use crate::tools;
+use crate::{parallel, tools};
 
 const CONFIG_FILES: &[&str] = &["stylua.toml", ".stylua.toml"];
 
@@ -53,47 +53,55 @@ pub fn run_with_summaries(
     }
     let config = load_config(settings, config_path.as_deref())?;
     let mut reporter = Reporter::stderr();
-    let mut total_files = 0usize;
+    let files: Vec<PathBuf> = targets
+        .iter()
+        .flat_map(|target| collect_lua_files(target))
+        .collect();
+    let total_files = files.len();
     let mut changed_files = 0usize;
 
-    for target in targets {
-        for file_path in collect_lua_files(&target) {
-            total_files += 1;
-            let source = fs::read_to_string(&file_path)
-                .with_context(|| format!("failed to read {}", file_path.display()))?;
-            let file_id = reporter.add_file(&file_path, source);
-            let source = reporter.source(file_id);
+    // Formatting is nearly all of the work. Reporting and writing stay in order.
+    let results = parallel::map(&files, |file_path| {
+        let source = fs::read_to_string(file_path)
+            .with_context(|| format!("failed to read {}", file_path.display()))?;
+        let formatted = format_code(&source, config, None, OutputVerification::None);
+        anyhow::Ok((source, formatted))
+    });
 
-            let formatted = match format_code(source, config, None, OutputVerification::None) {
-                Ok(formatted) => formatted,
-                Err(stylua_lib::Error::ParseError(errors)) => {
-                    for err in &errors {
-                        reporter.emit(&diagnostics::parse_error(file_id, err));
-                    }
-                    continue;
-                }
-                Err(err) => {
-                    reporter.emit(&Diagnostic::error().with_code("format_error").with_message(
-                        format!(
-                            "failed to format {}: {err}",
-                            diagnostics::display_path(&file_path)
-                        ),
-                    ));
-                    continue;
-                }
-            };
+    for (file_path, result) in files.iter().zip(results) {
+        let (source, formatted) = result?;
+        let file_id = reporter.add_file(file_path, source);
+        let source = reporter.source(file_id);
 
-            if formatted == source {
+        let formatted = match formatted {
+            Ok(formatted) => formatted,
+            Err(stylua_lib::Error::ParseError(errors)) => {
+                for err in &errors {
+                    reporter.emit(&diagnostics::parse_error(file_id, err));
+                }
                 continue;
             }
-            if check {
-                let diagnostic = unformatted_diagnostic(&reporter, file_id, &formatted);
-                reporter.emit(&diagnostic);
-            } else {
-                changed_files += 1;
-                fs::write(&file_path, formatted)
-                    .with_context(|| format!("failed to write {}", file_path.display()))?;
+            Err(err) => {
+                reporter.emit(&Diagnostic::error().with_code("format_error").with_message(
+                    format!(
+                        "failed to format {}: {err}",
+                        diagnostics::display_path(file_path)
+                    ),
+                ));
+                continue;
             }
+        };
+
+        if formatted == source {
+            continue;
+        }
+        if check {
+            let diagnostic = unformatted_diagnostic(&reporter, file_id, &formatted);
+            reporter.emit(&diagnostic);
+        } else {
+            changed_files += 1;
+            fs::write(file_path, formatted)
+                .with_context(|| format!("failed to write {}", file_path.display()))?;
         }
     }
 
