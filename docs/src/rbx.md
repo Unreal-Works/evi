@@ -142,8 +142,9 @@ evi rbx publish lobby   # only this one, or "start" for the main place
 ```
 
 evi builds the places and asks before it publishes them. It stops when an asset isn't on
-Roblox yet, so a path that only works on your computer never reaches players. Syncing
-never publishes a place.
+Roblox yet, so a path that only works on your computer never reaches players.
+[Development files](start.md#leave-out-development-files) are left out. Syncing never
+publishes a place.
 
 `file` instead of `project` publishes a place file that is already there.
 

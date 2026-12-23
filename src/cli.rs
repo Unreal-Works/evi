@@ -236,8 +236,8 @@ pub enum Command {
         #[arg(long, short)]
         output: Option<PathBuf>,
 
-        /// Allow assets that only work on this computer, for a place that isn't
-        /// going to be published.
+        /// Keep development files and allow assets that only work on this
+        /// computer, for a place that isn't going to be published.
         #[arg(long)]
         local: bool,
 

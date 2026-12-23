@@ -4,6 +4,7 @@ mod cli;
 mod commands;
 mod config;
 mod diagnostics;
+mod exclude;
 mod launch;
 mod launcher;
 mod lock;
@@ -92,12 +93,14 @@ async fn run(cli: Cli) -> Result<()> {
             local,
             args,
         } => {
-            let build = || commands::build(&config, project.as_deref(), output.as_deref(), &args);
+            let (project, output) = (project.as_deref(), output.as_deref());
             if local {
-                build()
+                commands::build(&config, project, output, &args)
             } else {
                 rbx::module::warn_about_missing_ids(&config)?;
-                assets::with_uploaded_values(&config, build)
+                assets::with_uploaded_values(&config, || {
+                    commands::build_for_players(&config, project, output, &args)
+                })
             }
         }
         Command::Run {

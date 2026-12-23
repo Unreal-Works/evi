@@ -5,7 +5,8 @@ with a `#` in front have no default.
 
 evi reads `evi.toml` from the folder that you run it in. `--config` picks another file.
 Paths in it start from the folder that you run evi in. evi stops at a setting
-that it doesn't know under `[assets]`, `[rbx]`, `[fmt]`, `[lint]`, `[analyze]` and `[tools]`.
+that it doesn't know under `[build]`, `[assets]`, `[rbx]`, `[fmt]`, `[lint]`, `[analyze]` and
+`[tools]`.
 Anywhere else it says nothing, but your editor can.
 
 ## In your editor
@@ -43,6 +44,20 @@ src_dirs = ["src"]
 # Or a place on Roblox, which needs both
 # place_id = 1234567890
 # universe_id = 9876543210
+```
+
+## Build
+
+What `evi build` and `evi rbx publish` leave out of
+[places for players](start.md#leave-out-development-files):
+
+```toml
+[build]
+# Files and folders, as in .gitignore. "!" brings something back.
+exclude = []
+
+# true keeps Wally's DevPackages, which are left out otherwise
+dev_packages = false
 ```
 
 ## Aliases

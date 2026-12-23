@@ -197,7 +197,7 @@ fn build(
                 Source::File(file) => file.clone(),
                 Source::Project(source) => {
                     let output = folder.join(format!("{index}.rbxl"));
-                    commands::build(config, Some(source), Some(&output), &[])?;
+                    commands::build_for_players(config, Some(source), Some(&output), &[])?;
                     output
                 }
             });

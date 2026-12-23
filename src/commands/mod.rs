@@ -381,6 +381,7 @@ fn prepare_auto_connect(
     }
 }
 
+/// Build a Rojo project with everything in it, for development.
 pub fn build(
     config: &EviConfig,
     project: Option<&Path>,
@@ -393,6 +394,39 @@ pub fn build(
         config.project.src_dirs.clone(),
         config.configured_aliases(),
     );
+    build_with_hook(config, project, output, args, Some(hook))
+}
+
+/// Build a Rojo project without what `[build]` in evi.toml leaves out.
+pub fn build_for_players(
+    config: &EviConfig,
+    project: Option<&Path>,
+    output: Option<&Path>,
+    args: &[String],
+) -> Result<()> {
+    let project_root = std::env::current_dir().context("failed to get working directory")?;
+    let aliases = crate::aliases::tree_hook(
+        project_root.clone(),
+        config.project.src_dirs.clone(),
+        config.configured_aliases(),
+    );
+    // Aliases come second, so that none of them lead to something that isn't there.
+    let hook = crate::exclude::tree_hook(&config.build, &project_root, aliases)?;
+    let has_dev_packages =
+        !config.build.dev_packages && project_root.join(crate::exclude::DEV_PACKAGES).exists();
+    if config
+        .tools
+        .rojo
+        .bin
+        .as_ref()
+        .is_some_and(|bin| bin.exists())
+        && (has_dev_packages || !config.build.exclude.is_empty())
+    {
+        tracing::warn!(
+            "development files stay in the place, because evi can't leave them out with \
+             another Rojo in tools.rojo.bin"
+        );
+    }
     build_with_hook(config, project, output, args, Some(hook))
 }
 

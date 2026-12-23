@@ -69,6 +69,20 @@ evi build -o game.rbxlx       # somewhere else, here as XML
 
 `build_output` in `evi.toml` changes the default.
 
+### Leave out development files
+
+A place for players doesn't need everything. `evi build` and `evi rbx publish` leave out whatever you list in `evi.toml`:
+
+```toml
+[build]
+exclude = [
+  "*.story.luau",     # in every folder
+  "*.spec.luau",
+  "src/shared/debug", # this folder and everything in it
+  "!src/shared/debug/Log.luau", # except for this
+]
+```
+
 ## Leave out of Git
 
 evi can make these again at any time. `evi init` puts them in `.gitignore` for a new

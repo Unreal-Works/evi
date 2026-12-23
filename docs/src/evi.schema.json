@@ -292,6 +292,26 @@
       },
       "type": "object"
     },
+    "BuildConfig": {
+      "additionalProperties": false,
+      "description": "What goes into places for players, from `evi build` and `evi rbx publish`. `evi build --local` and everything else that runs the game keeps it all.",
+      "properties": {
+        "dev_packages": {
+          "default": false,
+          "description": "Keep Wally's `DevPackages`, which are left out otherwise.",
+          "type": "boolean"
+        },
+        "exclude": {
+          "default": [],
+          "description": "Files and folders to leave out, as in .gitignore: `*.story.luau` matches in every folder, `src/dev` only there, and `!src/dev/keep` stays.",
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        }
+      },
+      "type": "object"
+    },
     "ChecksConfig": {
       "additionalProperties": false,
       "properties": {
@@ -1322,6 +1342,14 @@
         }
       ],
       "description": "The server that Studio connects to in `evi dev`."
+    },
+    "build": {
+      "allOf": [
+        {
+          "$ref": "#/definitions/BuildConfig"
+        }
+      ],
+      "description": "What goes into places for players."
     },
     "checks": {
       "allOf": [

@@ -276,7 +276,7 @@ fn collect_rojo_files(tree: &RojoTree, id: Ref, cwd: &Path, files: &mut BTreeMap
     }
 }
 
-fn is_luau(path: &Path) -> bool {
+pub fn is_luau(path: &Path) -> bool {
     path.extension()
         .is_some_and(|extension| extension == "luau" || extension == "lua")
 }

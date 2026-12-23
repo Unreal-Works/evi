@@ -210,6 +210,28 @@ fn publish_builds_every_place_with_uploaded_assets_only() {
 }
 
 #[test]
+fn development_files_are_never_published() {
+    let project = project(GAME);
+    let (roblox, _) = on_roblox();
+    succeed(&project, &roblox, &["rbx", "sync", "--yes"]);
+    let before = sent(&roblox).len();
+    project.write("src/Main.luau", "return 1\n");
+    project.write("src/Main.story.luau", "return 2\n");
+    let config = project.read("evi.toml");
+    project.write(
+        "evi.toml",
+        format!("{config}\n[build]\nexclude = [\"*.story.luau\"]\n"),
+    );
+    succeed(&project, &roblox, &["rbx", "publish", "start", "--yes"]);
+
+    let published = sent(&roblox).split_off(before);
+    let place = rbx_binary::from_reader(published[0].body.as_slice()).expect("a place");
+    let names: Vec<_> = place.descendants().map(|child| &*child.name).collect();
+    assert!(names.contains(&"Main"), "{names:?}");
+    assert!(!names.contains(&"Main.story"), "{names:?}");
+}
+
+#[test]
 fn a_path_to_a_local_asset_is_never_published() {
     let project = project(GAME);
     let (roblox, _) = on_roblox();

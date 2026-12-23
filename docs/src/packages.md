@@ -38,6 +38,9 @@ changes to `wally.toml`. The packages land in `Packages`, `ServerPackages` and
 }
 ```
 
+`evi build` and `evi rbx publish` leave `DevPackages` out of the game. See
+[Leave out development files](start.md#leave-out-development-files).
+
 ## Their types
 
 After `evi sync`, each installed package is available as an alias under its own name and

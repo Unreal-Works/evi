@@ -27,13 +27,14 @@ Serve the project to Studio. See [Develop in Studio](dev.md).
 
 ## evi build
 
-Build a place or model. Takes `-- <ARGS>` for Rojo.
+Build a place or model for players, without
+[development files](start.md#leave-out-development-files). Takes `-- <ARGS>` for Rojo.
 
 - `-p`, `--project <FILE>`: the project file, instead of `project.rojo_project`.
 - `-o`, `--output <FILE>`: a `.rbxl`, `.rbxlx`, `.rbxm` or `.rbxmx` file, instead of
   `project.build_output`.
-- `--local`: allow [assets](assets.md#building-a-place-for-players) that only work on
-  this computer.
+- `--local`: keep development files, and allow
+  [assets](assets.md#building-a-place-for-players) that only work on this computer.
 
 ## evi run
 

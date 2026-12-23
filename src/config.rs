@@ -15,6 +15,8 @@ pub const DEFAULT_CONFIG_FILE: &str = "evi.toml";
 pub struct EviConfig {
     /// The project's files, and its place on Roblox.
     pub project: ProjectConfig,
+    /// What goes into places for players.
+    pub build: BuildConfig,
     /// Require aliases for Studio and analysis, such as `utils = "modules/utils"`.
     /// Folders inside `src_dirs` and installed Wally packages are added
     /// automatically under their own names.
@@ -77,6 +79,18 @@ impl Default for ProjectConfig {
             universe_id: None,
         }
     }
+}
+
+/// What goes into places for players, from `evi build` and `evi rbx publish`.
+/// `evi build --local` and everything else that runs the game keeps it all.
+#[derive(Debug, Clone, Default, Serialize, Deserialize, JsonSchema)]
+#[serde(default, deny_unknown_fields)]
+pub struct BuildConfig {
+    /// Files and folders to leave out, as in .gitignore: `*.story.luau` matches in
+    /// every folder, `src/dev` only there, and `!src/dev/keep` stays.
+    pub exclude: Vec<String>,
+    /// Keep Wally's `DevPackages`, which are left out otherwise.
+    pub dev_packages: bool,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, JsonSchema)]
