@@ -28,12 +28,12 @@ const COMMAND_SECTIONS: &[CommandSection] = &[
     CommandSection {
         title: "project",
         color: AnsiColor::Cyan,
-        commands: &["init", "dev", "build", "syncback", "run"],
+        commands: &["init", "dev", "build", "syncback", "sourcemap", "run"],
     },
     CommandSection {
         title: "quality",
         color: AnsiColor::Green,
-        commands: &["test", "fmt", "lint", "sourcemap", "analyze", "check"],
+        commands: &["test", "fmt", "lint", "analyze", "check"],
     },
     CommandSection {
         title: "packaging",
@@ -265,6 +265,25 @@ pub enum Command {
         args: Vec<String>,
     },
 
+    /// Generate a sourcemap for the Roblox project.
+    Sourcemap {
+        /// Path to the project file.
+        #[arg(long, short)]
+        project: Option<PathBuf>,
+
+        /// Output path for sourcemap.json.
+        #[arg(long, short)]
+        output: Option<PathBuf>,
+
+        /// Keep updating the sourcemap when files change.
+        #[arg(long, short)]
+        watch: bool,
+
+        /// Extra arguments forwarded directly to the underlying sourcemap tool.
+        #[arg(last = true)]
+        args: Vec<String>,
+    },
+
     /// Run a Luau script headlessly.
     Run {
         /// Luau script to run. The run ends when it returns or errors.
@@ -366,25 +385,6 @@ pub enum Command {
     /// Lint Luau files.
     Lint {
         /// Extra arguments forwarded directly to the underlying linter.
-        #[arg(last = true)]
-        args: Vec<String>,
-    },
-
-    /// Generate a sourcemap for the Roblox project.
-    Sourcemap {
-        /// Path to the project file.
-        #[arg(long, short)]
-        project: Option<PathBuf>,
-
-        /// Output path for sourcemap.json.
-        #[arg(long, short)]
-        output: Option<PathBuf>,
-
-        /// Keep updating the sourcemap when files change.
-        #[arg(long, short)]
-        watch: bool,
-
-        /// Extra arguments forwarded directly to the underlying sourcemap tool.
         #[arg(last = true)]
         args: Vec<String>,
     },
