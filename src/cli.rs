@@ -525,6 +525,10 @@ pub enum Command {
         args: Vec<String>,
     },
 
+    /// Print the JSON Schema of evi.toml.
+    #[command(hide = true)]
+    Schema,
+
     /// Forward raw arguments directly to one of the managed tools.
     Tool {
         /// Tool binary to invoke.

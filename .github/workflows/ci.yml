@@ -28,6 +28,8 @@ jobs:
       - run: sudo apt-get update && sudo apt-get install -y ccache libasound2t64
       - uses: jdx/mise-action@v5
       - run: mdbook build docs
+      # Checks each evi.toml against docs/src/evi.schema.json.
+      - run: tombi lint examples
       - uses: Swatinem/rust-cache@v2
       # rust-cache leaves out evi's build script, which spends minutes compiling Luau.
       - uses: actions/cache@v6

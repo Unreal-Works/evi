@@ -1,0 +1,2129 @@
+{
+  "$id": "https://unreal-works.github.io/evi/evi.schema.json",
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "additionalProperties": false,
+  "definitions": {
+    "AnalyzeConfig": {
+      "additionalProperties": false,
+      "description": "Settings for types, in `evi analyze` and the editor.",
+      "properties": {
+        "aliases": {
+          "additionalProperties": {
+            "type": "string"
+          },
+          "description": "What `@name` stands for in a require.",
+          "type": "object"
+        },
+        "base_luaurc": {
+          "description": "A `.luaurc` file to use instead of the settings above, from `language_mode` on. Empty for neither.",
+          "type": "string"
+        },
+        "fflags": {
+          "additionalProperties": {
+            "$ref": "#/definitions/FflagValue"
+          },
+          "description": "Extra Luau FFlags.",
+          "type": "object"
+        },
+        "globals": {
+          "default": [],
+          "description": "Names that count as defined everywhere.",
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "ignore": {
+          "default": [],
+          "description": "Globs of files to leave out, besides those of installed packages.",
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "language_mode": {
+          "allOf": [
+            {
+              "$ref": "#/definitions/LanguageMode"
+            }
+          ],
+          "default": "strict",
+          "description": "How strict Luau is with files that don't say so themselves."
+        },
+        "lint": {
+          "additionalProperties": {
+            "type": "boolean"
+          },
+          "description": "Luau's own lints by name, with `*` for all of them.",
+          "type": "object"
+        },
+        "lint_errors": {
+          "default": false,
+          "description": "Fail when there is one of these lints, instead of only showing it.",
+          "type": "boolean"
+        },
+        "solver": {
+          "allOf": [
+            {
+              "$ref": "#/definitions/LuauSolver"
+            }
+          ],
+          "default": "new",
+          "description": "The type solver of Luau."
+        }
+      },
+      "type": "object"
+    },
+    "AssetInput": {
+      "additionalProperties": false,
+      "properties": {
+        "bleed": {
+          "description": "Overrides `bleed` of [assets].",
+          "type": "boolean"
+        },
+        "existing": {
+          "additionalProperties": {
+            "format": "uint64",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "description": "Assets that are already on Roblox and have no file here.",
+          "type": "object"
+        },
+        "output": {
+          "description": "The Luau module that names them. evi writes it, Git should ignore it.",
+          "type": "string"
+        },
+        "path": {
+          "description": "Folder with the asset files, or a glob such as `assets/**/*.png`.",
+          "type": "string"
+        }
+      },
+      "required": [
+        "path",
+        "output"
+      ],
+      "type": "object"
+    },
+    "AssetStyle": {
+      "oneOf": [
+        {
+          "const": "nested",
+          "description": "Folders become tables: `assets.ui.coin`.",
+          "type": "string"
+        },
+        {
+          "const": "flat",
+          "description": "One table with paths as keys: `assets[\"ui/coin\"]`.",
+          "type": "string"
+        }
+      ]
+    },
+    "AssetsConfig": {
+      "additionalProperties": false,
+      "description": "Settings for the images, sounds and other files that the game uses.",
+      "properties": {
+        "bleed": {
+          "default": true,
+          "description": "Fill transparent pixels with nearby colors, for clean edges in Studio.",
+          "type": "boolean"
+        },
+        "content": {
+          "default": false,
+          "description": "Use `Content` values instead of strings.",
+          "type": "boolean"
+        },
+        "existing": {
+          "additionalProperties": {
+            "format": "uint64",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "description": "Assets that are already on Roblox and have no file here.",
+          "type": "object"
+        },
+        "extensions": {
+          "default": false,
+          "description": "Keep file extensions in the names.",
+          "type": "boolean"
+        },
+        "inputs": {
+          "additionalProperties": {
+            "$ref": "#/definitions/AssetInput"
+          },
+          "description": "More than one folder, each with a module of its own. When this is set, `path`, `output` and `existing` above are not used.",
+          "type": "object"
+        },
+        "output": {
+          "default": "src/shared/assets.luau",
+          "description": "The Luau module that names them. evi writes it, Git should ignore it.",
+          "type": "string"
+        },
+        "path": {
+          "default": "assets",
+          "description": "Folder with the asset files, or a glob such as `assets/**/*.png`.",
+          "type": "string"
+        },
+        "style": {
+          "allOf": [
+            {
+              "$ref": "#/definitions/AssetStyle"
+            }
+          ],
+          "default": "nested",
+          "description": "How folders look in the module."
+        },
+        "typescript": {
+          "default": false,
+          "description": "Also write a `.d.ts` file next to the module.",
+          "type": "boolean"
+        }
+      },
+      "type": "object"
+    },
+    "BadgeConfig": {
+      "additionalProperties": false,
+      "properties": {
+        "description": {
+          "description": "What players read about it on Roblox.",
+          "type": "string"
+        },
+        "icon": {
+          "description": "An image file. Roblox doesn't take a new badge without one.",
+          "type": "string"
+        },
+        "id": {
+          "description": "Use this one on Roblox. Only needed when evi can't find it by its name.",
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "is_enabled": {
+          "description": "Whether players can earn it.",
+          "type": "boolean"
+        },
+        "name": {
+          "description": "Name on Roblox.",
+          "type": "string"
+        }
+      },
+      "required": [
+        "name"
+      ],
+      "type": "object"
+    },
+    "BadgeConfigChanges": {
+      "additionalProperties": false,
+      "properties": {
+        "description": {
+          "description": "What players read about it on Roblox.",
+          "type": "string"
+        },
+        "icon": {
+          "description": "An image file. Roblox doesn't take a new badge without one.",
+          "type": "string"
+        },
+        "id": {
+          "description": "Use this one on Roblox. Only needed when evi can't find it by its name.",
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "is_enabled": {
+          "description": "Whether players can earn it.",
+          "type": "boolean"
+        },
+        "name": {
+          "description": "Name on Roblox.",
+          "type": "string"
+        }
+      },
+      "type": "object"
+    },
+    "BridgeConfig": {
+      "additionalProperties": false,
+      "properties": {
+        "enabled": {
+          "default": true,
+          "description": "Turning this off turns `syncback` off too.",
+          "type": "boolean"
+        },
+        "format_on_write": {
+          "default": false,
+          "description": "Not used yet.",
+          "type": "boolean"
+        },
+        "intercept_open": {
+          "default": true,
+          "description": "Not used yet.",
+          "type": "boolean"
+        },
+        "lint_on_sync": {
+          "default": false,
+          "description": "Not used yet.",
+          "type": "boolean"
+        },
+        "listen_host": {
+          "default": "127.0.0.1",
+          "description": "Address that Studio connects to.",
+          "type": "string"
+        },
+        "listen_port": {
+          "default": 34872,
+          "description": "Port that Studio connects to.",
+          "format": "uint16",
+          "maximum": 65535,
+          "minimum": 0,
+          "type": "integer"
+        },
+        "syncback": {
+          "default": true,
+          "description": "Write changes from Studio to your files.",
+          "type": "boolean"
+        },
+        "upstream_port": {
+          "default": 34873,
+          "description": "Not used yet.",
+          "format": "uint16",
+          "maximum": 65535,
+          "minimum": 0,
+          "type": "integer"
+        }
+      },
+      "type": "object"
+    },
+    "ChecksConfig": {
+      "additionalProperties": false,
+      "properties": {
+        "analyze": {
+          "default": true,
+          "description": "Check types.",
+          "type": "boolean"
+        },
+        "fmt": {
+          "default": true,
+          "description": "Check the formatting.",
+          "type": "boolean"
+        },
+        "lint": {
+          "default": true,
+          "description": "Look for likely mistakes.",
+          "type": "boolean"
+        }
+      },
+      "type": "object"
+    },
+    "CoverageConfig": {
+      "additionalProperties": false,
+      "properties": {
+        "directory": {
+          "default": "coverage",
+          "description": "Where file reports are written.",
+          "type": "string"
+        },
+        "enabled": {
+          "default": false,
+          "description": "Collect coverage in every `evi test`.",
+          "type": "boolean"
+        },
+        "exclude": {
+          "default": [],
+          "description": "Globs of files to leave out.",
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "include": {
+          "default": [],
+          "description": "Globs of files to report even when no test loads them. When empty, the report lists the files that the tests loaded.",
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "reporters": {
+          "default": [
+            "text",
+            "lcov"
+          ],
+          "description": "The reports to make.",
+          "items": {
+            "$ref": "#/definitions/CoverageReporter"
+          },
+          "type": "array"
+        },
+        "threshold": {
+          "allOf": [
+            {
+              "$ref": "#/definitions/CoverageThreshold"
+            }
+          ],
+          "description": "Lowest accepted percentages. A run below one of them fails."
+        }
+      },
+      "type": "object"
+    },
+    "CoverageReporter": {
+      "oneOf": [
+        {
+          "const": "text",
+          "description": "Table in the terminal.",
+          "type": "string"
+        },
+        {
+          "const": "text-summary",
+          "description": "Totals in the terminal.",
+          "type": "string"
+        },
+        {
+          "const": "lcov",
+          "description": "lcov.info",
+          "type": "string"
+        },
+        {
+          "const": "json",
+          "description": "Istanbul's coverage-final.json",
+          "type": "string"
+        },
+        {
+          "const": "json-summary",
+          "description": "Istanbul's coverage-summary.json",
+          "type": "string"
+        }
+      ]
+    },
+    "CoverageThreshold": {
+      "additionalProperties": false,
+      "description": "Lowest accepted percentages. A run below one of them fails.",
+      "properties": {
+        "branches": {
+          "description": "Lowest accepted percentage of branches.",
+          "format": "double",
+          "type": "number"
+        },
+        "functions": {
+          "description": "Lowest accepted percentage of functions.",
+          "format": "double",
+          "type": "number"
+        },
+        "lines": {
+          "description": "Lowest accepted percentage of lines.",
+          "format": "double",
+          "type": "number"
+        },
+        "statements": {
+          "description": "Lowest accepted percentage of statements.",
+          "format": "double",
+          "type": "number"
+        }
+      },
+      "type": "object"
+    },
+    "Creator": {
+      "additionalProperties": false,
+      "properties": {
+        "id": {
+          "description": "ID of the user or group.",
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "type": {
+          "allOf": [
+            {
+              "$ref": "#/definitions/CreatorType"
+            }
+          ],
+          "description": "Whether a user or a group owns it."
+        }
+      },
+      "required": [
+        "type",
+        "id"
+      ],
+      "type": "object"
+    },
+    "CreatorChanges": {
+      "additionalProperties": false,
+      "properties": {
+        "id": {
+          "description": "ID of the user or group.",
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "type": {
+          "allOf": [
+            {
+              "$ref": "#/definitions/CreatorType"
+            }
+          ],
+          "description": "Whether a user or a group owns it."
+        }
+      },
+      "type": "object"
+    },
+    "CreatorType": {
+      "enum": [
+        "user",
+        "group"
+      ],
+      "type": "string"
+    },
+    "Device": {
+      "enum": [
+        "computer",
+        "phone",
+        "tablet",
+        "console",
+        "vr"
+      ],
+      "type": "string"
+    },
+    "Environment": {
+      "additionalProperties": false,
+      "description": "A copy of the game, and what is different there.",
+      "properties": {
+        "badge_payment_source": {
+          "allOf": [
+            {
+              "$ref": "#/definitions/CreatorType"
+            }
+          ],
+          "description": "Who pays for badges past the free ones of the day: the owner of the game unless this says otherwise."
+        },
+        "badges": {
+          "additionalProperties": {
+            "$ref": "#/definitions/BadgeConfigChanges"
+          },
+          "description": "Badges, each with a key of your own.",
+          "type": "object"
+        },
+        "creator": {
+          "allOf": [
+            {
+              "$ref": "#/definitions/CreatorChanges"
+            }
+          ],
+          "description": "Who owns the game, and so who its assets belong to."
+        },
+        "game": {
+          "allOf": [
+            {
+              "$ref": "#/definitions/GameConfigChanges"
+            }
+          ],
+          "description": "Settings of the game itself."
+        },
+        "name_prefix": {
+          "description": "Goes in front of the name of the game and its places. Meant for copies.",
+          "type": "string"
+        },
+        "output": {
+          "description": "The Luau module with the IDs of everything below.",
+          "type": "string"
+        },
+        "passes": {
+          "additionalProperties": {
+            "$ref": "#/definitions/PassConfigChanges"
+          },
+          "description": "Game passes, each with a key of your own.",
+          "type": "object"
+        },
+        "places": {
+          "additionalProperties": {
+            "$ref": "#/definitions/PlaceConfigChanges"
+          },
+          "description": "Places besides the one that players start in, each with a key of your own.",
+          "type": "object"
+        },
+        "products": {
+          "additionalProperties": {
+            "$ref": "#/definitions/ProductConfigChanges"
+          },
+          "description": "Developer products, each with a key of your own.",
+          "type": "object"
+        },
+        "thumbnails": {
+          "allOf": [
+            {
+              "$ref": "#/definitions/ThumbnailsConfigChanges"
+            }
+          ],
+          "description": "Pictures of the game."
+        },
+        "universe": {
+          "description": "The game, also called an experience.",
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        }
+      },
+      "required": [
+        "universe"
+      ],
+      "type": "object"
+    },
+    "FflagValue": {
+      "anyOf": [
+        {
+          "type": "boolean"
+        },
+        {
+          "format": "int64",
+          "type": "integer"
+        },
+        {
+          "type": "string"
+        }
+      ]
+    },
+    "GameConfig": {
+      "additionalProperties": false,
+      "description": "What isn't set here stays the way it is on Roblox.",
+      "properties": {
+        "description": {
+          "description": "What players read about it on Roblox.",
+          "type": "string"
+        },
+        "icon": {
+          "description": "A square image file.",
+          "type": "string"
+        },
+        "max_players": {
+          "description": "Most players in one server.",
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "name": {
+          "description": "Name on Roblox.",
+          "type": "string"
+        },
+        "playable_devices": {
+          "description": "Devices that can play the game.",
+          "items": {
+            "$ref": "#/definitions/Device"
+          },
+          "type": "array"
+        },
+        "private_server_cost": {
+          "allOf": [
+            {
+              "$ref": "#/definitions/PrivateServerCost"
+            }
+          ],
+          "description": "In Robux, 0 for free, or \"disabled\"."
+        }
+      },
+      "type": "object"
+    },
+    "GameConfigChanges": {
+      "additionalProperties": false,
+      "description": "What isn't set here stays the way it is on Roblox.",
+      "properties": {
+        "description": {
+          "description": "What players read about it on Roblox.",
+          "type": "string"
+        },
+        "icon": {
+          "description": "A square image file.",
+          "type": "string"
+        },
+        "max_players": {
+          "description": "Most players in one server.",
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "name": {
+          "description": "Name on Roblox.",
+          "type": "string"
+        },
+        "playable_devices": {
+          "description": "Devices that can play the game.",
+          "items": {
+            "$ref": "#/definitions/Device"
+          },
+          "type": "array"
+        },
+        "private_server_cost": {
+          "allOf": [
+            {
+              "$ref": "#/definitions/PrivateServerCost"
+            }
+          ],
+          "description": "In Robux, 0 for free, or \"disabled\"."
+        }
+      },
+      "type": "object"
+    },
+    "LanguageMode": {
+      "description": "How strict Luau is with files that don't say so themselves.",
+      "enum": [
+        "strict",
+        "nonstrict",
+        "nocheck"
+      ],
+      "type": "string"
+    },
+    "LuauSolver": {
+      "enum": [
+        "new",
+        "old"
+      ],
+      "type": "string"
+    },
+    "PassConfig": {
+      "additionalProperties": false,
+      "description": "A game pass, which players buy once.",
+      "properties": {
+        "description": {
+          "description": "What players read about it on Roblox.",
+          "type": "string"
+        },
+        "icon": {
+          "description": "An image file.",
+          "type": "string"
+        },
+        "id": {
+          "description": "Use this one on Roblox. Only needed when evi can't find it by its name.",
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "is_for_sale": {
+          "description": "A new pass with a price goes on sale unless this is false.",
+          "type": "boolean"
+        },
+        "name": {
+          "description": "Name on Roblox.",
+          "type": "string"
+        },
+        "price": {
+          "description": "In Robux.",
+          "format": "uint64",
+          "minimum": 1,
+          "type": "integer"
+        }
+      },
+      "required": [
+        "name"
+      ],
+      "type": "object"
+    },
+    "PassConfigChanges": {
+      "additionalProperties": false,
+      "description": "A game pass, which players buy once.",
+      "properties": {
+        "description": {
+          "description": "What players read about it on Roblox.",
+          "type": "string"
+        },
+        "icon": {
+          "description": "An image file.",
+          "type": "string"
+        },
+        "id": {
+          "description": "Use this one on Roblox. Only needed when evi can't find it by its name.",
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "is_for_sale": {
+          "description": "A new pass with a price goes on sale unless this is false.",
+          "type": "boolean"
+        },
+        "name": {
+          "description": "Name on Roblox.",
+          "type": "string"
+        },
+        "price": {
+          "description": "In Robux.",
+          "format": "uint64",
+          "minimum": 1,
+          "type": "integer"
+        }
+      },
+      "type": "object"
+    },
+    "PlaceConfig": {
+      "additionalProperties": false,
+      "description": "A place besides the one that players start in.",
+      "properties": {
+        "create": {
+          "description": "Make the place when the game doesn't have it. Roblox can't delete one.",
+          "type": "boolean"
+        },
+        "description": {
+          "description": "What players read about it on Roblox.",
+          "type": "string"
+        },
+        "file": {
+          "description": "A place file to publish instead.",
+          "type": "string"
+        },
+        "id": {
+          "description": "Use this one on Roblox. Only needed when evi can't find it by its name.",
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "name": {
+          "description": "Name on Roblox.",
+          "type": "string"
+        },
+        "project": {
+          "description": "The Rojo project that `evi rbx publish` builds.",
+          "type": "string"
+        },
+        "server_size": {
+          "description": "Most players in one server.",
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        }
+      },
+      "required": [
+        "name"
+      ],
+      "type": "object"
+    },
+    "PlaceConfigChanges": {
+      "additionalProperties": false,
+      "description": "A place besides the one that players start in.",
+      "properties": {
+        "create": {
+          "description": "Make the place when the game doesn't have it. Roblox can't delete one.",
+          "type": "boolean"
+        },
+        "description": {
+          "description": "What players read about it on Roblox.",
+          "type": "string"
+        },
+        "file": {
+          "description": "A place file to publish instead.",
+          "type": "string"
+        },
+        "id": {
+          "description": "Use this one on Roblox. Only needed when evi can't find it by its name.",
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "name": {
+          "description": "Name on Roblox.",
+          "type": "string"
+        },
+        "project": {
+          "description": "The Rojo project that `evi rbx publish` builds.",
+          "type": "string"
+        },
+        "server_size": {
+          "description": "Most players in one server.",
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        }
+      },
+      "type": "object"
+    },
+    "PrivateServerCost": {
+      "anyOf": [
+        {
+          "description": "In Robux, with 0 for free.",
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        },
+        {
+          "$ref": "#/definitions/PrivateServers"
+        }
+      ]
+    },
+    "PrivateServers": {
+      "enum": [
+        "disabled"
+      ],
+      "type": "string"
+    },
+    "ProductConfig": {
+      "additionalProperties": false,
+      "description": "A developer product, which players can buy again and again.",
+      "properties": {
+        "description": {
+          "description": "What players read about it on Roblox.",
+          "type": "string"
+        },
+        "icon": {
+          "description": "An image file.",
+          "type": "string"
+        },
+        "id": {
+          "description": "Use this one on Roblox. Only needed when evi can't find it by its name.",
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "name": {
+          "description": "Name on Roblox.",
+          "type": "string"
+        },
+        "price": {
+          "description": "In Robux.",
+          "format": "uint64",
+          "minimum": 1,
+          "type": "integer"
+        }
+      },
+      "required": [
+        "name",
+        "price"
+      ],
+      "type": "object"
+    },
+    "ProductConfigChanges": {
+      "additionalProperties": false,
+      "description": "A developer product, which players can buy again and again.",
+      "properties": {
+        "description": {
+          "description": "What players read about it on Roblox.",
+          "type": "string"
+        },
+        "icon": {
+          "description": "An image file.",
+          "type": "string"
+        },
+        "id": {
+          "description": "Use this one on Roblox. Only needed when evi can't find it by its name.",
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "name": {
+          "description": "Name on Roblox.",
+          "type": "string"
+        },
+        "price": {
+          "description": "In Robux.",
+          "format": "uint64",
+          "minimum": 1,
+          "type": "integer"
+        }
+      },
+      "type": "object"
+    },
+    "ProjectConfig": {
+      "additionalProperties": false,
+      "properties": {
+        "build_output": {
+          "default": "build/game.rbxl",
+          "description": "Where `evi build` writes.",
+          "type": "string"
+        },
+        "name": {
+          "default": "roblox-project",
+          "description": "Name of the project.",
+          "type": "string"
+        },
+        "place_file": {
+          "description": "What `evi dev` opens instead of `build_output`.",
+          "type": "string"
+        },
+        "place_id": {
+          "description": "A place on Roblox for `evi dev` to open. Needs `universe_id` too.",
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "rojo_project": {
+          "default": "default.project.json",
+          "description": "The Rojo project file, which says what goes where in the game.",
+          "type": "string"
+        },
+        "sourcemap_path": {
+          "default": "sourcemap.json",
+          "description": "Where `evi sourcemap` and `evi lsp` write.",
+          "type": "string"
+        },
+        "src_dirs": {
+          "default": [
+            "src"
+          ],
+          "description": "What fmt, lint, analyze and coverage look at.",
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "universe_id": {
+          "description": "The game that `place_id` is in.",
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        }
+      },
+      "type": "object"
+    },
+    "RbxConfig": {
+      "additionalProperties": false,
+      "description": "The game's side on Roblox.",
+      "properties": {
+        "badge_payment_source": {
+          "allOf": [
+            {
+              "$ref": "#/definitions/CreatorType"
+            }
+          ],
+          "description": "Who pays for badges past the free ones of the day: the owner of the game unless this says otherwise."
+        },
+        "badges": {
+          "additionalProperties": {
+            "$ref": "#/definitions/BadgeConfig"
+          },
+          "description": "Badges, each with a key of your own.",
+          "type": "object"
+        },
+        "creator": {
+          "allOf": [
+            {
+              "$ref": "#/definitions/Creator"
+            }
+          ],
+          "description": "Who owns the game, and so who its assets belong to."
+        },
+        "environments": {
+          "additionalProperties": {
+            "$ref": "#/definitions/Environment"
+          },
+          "description": "Copies of the game, such as one for testing. Each has its own `universe` and can replace any other setting.",
+          "type": "object"
+        },
+        "game": {
+          "allOf": [
+            {
+              "$ref": "#/definitions/GameConfig"
+            }
+          ],
+          "description": "Settings of the game itself."
+        },
+        "name_prefix": {
+          "description": "Goes in front of the name of the game and its places. Meant for copies.",
+          "type": "string"
+        },
+        "output": {
+          "description": "The Luau module with the IDs of everything below.",
+          "type": "string"
+        },
+        "passes": {
+          "additionalProperties": {
+            "$ref": "#/definitions/PassConfig"
+          },
+          "description": "Game passes, each with a key of your own.",
+          "type": "object"
+        },
+        "places": {
+          "additionalProperties": {
+            "$ref": "#/definitions/PlaceConfig"
+          },
+          "description": "Places besides the one that players start in, each with a key of your own.",
+          "type": "object"
+        },
+        "products": {
+          "additionalProperties": {
+            "$ref": "#/definitions/ProductConfig"
+          },
+          "description": "Developer products, each with a key of your own.",
+          "type": "object"
+        },
+        "thumbnails": {
+          "allOf": [
+            {
+              "$ref": "#/definitions/ThumbnailsConfig"
+            }
+          ],
+          "description": "Pictures of the game."
+        },
+        "universe": {
+          "description": "The game, also called an experience.",
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        }
+      },
+      "type": "object"
+    },
+    "RustudioConfig": {
+      "additionalProperties": false,
+      "description": "Rustudio is installed by the user, not by evi, so there is no `enabled` or version here: evi uses whichever Rustudio it discovers.",
+      "properties": {
+        "args": {
+          "default": [],
+          "description": "Extra arguments passed to every Rustudio invocation.",
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "bin": {
+          "description": "Path or command name of the Rustudio binary. When unset, evi checks `EVI_RUSTUDIO`, then `PATH`, then Rustudio's default install locations.",
+          "type": "string"
+        }
+      },
+      "type": "object"
+    },
+    "StudioConfig": {
+      "additionalProperties": false,
+      "properties": {
+        "args": {
+          "default": [],
+          "description": "More arguments for Studio.",
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "auto_connect": {
+          "default": true,
+          "description": "Make the Studio instance opened by `evi dev` connect to its dev server automatically. Only applies to local place files.",
+          "type": "boolean"
+        },
+        "auto_open": {
+          "default": false,
+          "description": "Open Studio with `evi dev`.",
+          "type": "boolean"
+        },
+        "bin": {
+          "description": "The program to open instead of the installed Studio.",
+          "type": "string"
+        },
+        "content": {
+          "description": "Studio's content folder, which `rbxasset://` paths are loaded from. evi finds it by itself in the usual places.",
+          "type": "string"
+        }
+      },
+      "type": "object"
+    },
+    "TestConfig": {
+      "additionalProperties": false,
+      "description": "Settings for `evi test`. Jest's own options, such as `testMatch` or `setupFiles`, belong in the project's `jest.config.luau`.",
+      "properties": {
+        "coverage": {
+          "allOf": [
+            {
+              "$ref": "#/definitions/CoverageConfig"
+            }
+          ],
+          "description": "Which code the tests run."
+        },
+        "jest": {
+          "description": "Jest to test with. When unset, evi uses the project's own Jest if the place has one and the bundled one otherwise. `\"bundled\"` always uses the bundled one, `\"game.ReplicatedStorage.DevPackages.Jest\"` names a Jest in the place, and any other value is a model file, project file or directory to put in the place instead of the bundled Jest.",
+          "type": "string"
+        },
+        "jest_path": {
+          "default": [
+            "ReplicatedStorage",
+            "Jest"
+          ],
+          "description": "Where in the DataModel evi puts the bundled Jest (or a file passed to `jest`). The first entry is a Roblox service and the last is the folder holding `JestGlobals`.",
+          "items": {
+            "type": "string"
+          },
+          "minItems": 2,
+          "type": "array"
+        },
+        "run_scripts": {
+          "default": false,
+          "description": "Let the game's own scripts run alongside the tests.",
+          "type": "boolean"
+        },
+        "script_timeout": {
+          "default": 30.0,
+          "description": "Seconds that a test can go without a yield before it is stopped.",
+          "format": "float",
+          "type": "number"
+        },
+        "timeout": {
+          "default": 60.0,
+          "description": "Seconds of Play before the run is stopped.",
+          "format": "float",
+          "type": "number"
+        }
+      },
+      "type": "object"
+    },
+    "ThumbnailConfig": {
+      "anyOf": [
+        {
+          "type": "string"
+        },
+        {
+          "additionalProperties": false,
+          "properties": {
+            "alt_text": {
+              "type": "string"
+            },
+            "image": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "image",
+            "alt_text"
+          ],
+          "type": "object"
+        }
+      ]
+    },
+    "ThumbnailsConfig": {
+      "additionalProperties": false,
+      "description": "Pictures of the game. An empty list leaves them the way they are.",
+      "properties": {
+        "game_page": {
+          "description": "On the game's page, in this order.",
+          "items": {
+            "$ref": "#/definitions/ThumbnailConfig"
+          },
+          "type": "array"
+        },
+        "home_page": {
+          "description": "On Roblox's home page, where every player gets the one they are most likely to press.",
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        }
+      },
+      "type": "object"
+    },
+    "ThumbnailsConfigChanges": {
+      "additionalProperties": false,
+      "description": "Pictures of the game. An empty list leaves them the way they are.",
+      "properties": {
+        "game_page": {
+          "description": "On the game's page, in this order.",
+          "items": {
+            "$ref": "#/definitions/ThumbnailConfig"
+          },
+          "type": "array"
+        },
+        "home_page": {
+          "description": "On Roblox's home page, where every player gets the one they are most likely to press.",
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        }
+      },
+      "type": "object"
+    },
+    "ToolEntry": {
+      "additionalProperties": false,
+      "description": "How to run a tool. What it does is up to the section of its command.",
+      "properties": {
+        "args": {
+          "default": [],
+          "description": "More arguments for the tool.",
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "bin": {
+          "description": "Run this program instead of the one in evi.",
+          "type": "string"
+        },
+        "enabled": {
+          "default": true,
+          "description": "Turning this off makes the commands that need the tool fail. `evi check` skips it.",
+          "type": "boolean"
+        }
+      },
+      "type": "object"
+    },
+    "ToolsConfig": {
+      "additionalProperties": false,
+      "properties": {
+        "luau_lsp": {
+          "allOf": [
+            {
+              "$ref": "#/definitions/ToolEntry"
+            }
+          ],
+          "description": "Checks types, for `evi analyze`."
+        },
+        "rojo": {
+          "allOf": [
+            {
+              "$ref": "#/definitions/ToolEntry"
+            }
+          ],
+          "description": "Builds places and sourcemaps."
+        },
+        "selene": {
+          "allOf": [
+            {
+              "$ref": "#/definitions/ToolEntry"
+            }
+          ],
+          "description": "Lints, for `evi lint`."
+        },
+        "stylua": {
+          "allOf": [
+            {
+              "$ref": "#/definitions/ToolEntry"
+            }
+          ],
+          "description": "Formats, for `evi fmt`."
+        },
+        "wally": {
+          "allOf": [
+            {
+              "$ref": "#/definitions/ToolEntry"
+            }
+          ],
+          "description": "Installs packages."
+        }
+      },
+      "type": "object"
+    }
+  },
+  "description": "Settings for evi, the all in one Roblox toolchain.",
+  "properties": {
+    "analyze": {
+      "allOf": [
+        {
+          "$ref": "#/definitions/AnalyzeConfig"
+        }
+      ],
+      "description": "Settings for types, in `evi analyze` and the editor."
+    },
+    "assets": {
+      "allOf": [
+        {
+          "$ref": "#/definitions/AssetsConfig"
+        }
+      ],
+      "description": "Files that evi makes available to the game. Off without the section."
+    },
+    "bridge": {
+      "allOf": [
+        {
+          "$ref": "#/definitions/BridgeConfig"
+        }
+      ],
+      "description": "The server that Studio connects to in `evi dev`."
+    },
+    "checks": {
+      "allOf": [
+        {
+          "$ref": "#/definitions/ChecksConfig"
+        }
+      ],
+      "description": "The steps of `evi check`."
+    },
+    "fmt": {
+      "additionalProperties": false,
+      "description": "What would otherwise be in stylua.toml, under the same names.",
+      "properties": {
+        "block_newline_gaps": {
+          "default": "Never",
+          "description": "Whether blocks can start and end with empty lines.",
+          "enum": [
+            "Never",
+            "Preserve"
+          ]
+        },
+        "call_parentheses": {
+          "default": "Always",
+          "description": "When to keep the parentheses of a call with only a string or a table. Input leaves them the way they are.",
+          "enum": [
+            "Always",
+            "NoSingleString",
+            "NoSingleTable",
+            "None",
+            "Input"
+          ]
+        },
+        "collapse_simple_statement": {
+          "default": "Never",
+          "description": "Which short functions and ifs go on one line. Input leaves them the way they are.",
+          "enum": [
+            "Never",
+            "Input",
+            "FunctionOnly",
+            "ConditionalOnly",
+            "Always"
+          ]
+        },
+        "column_width": {
+          "default": 120,
+          "description": "About how long a line can get before it is wrapped.",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "indent_type": {
+          "default": "Tabs",
+          "description": "What to indent with.",
+          "enum": [
+            "Tabs",
+            "Spaces"
+          ]
+        },
+        "indent_width": {
+          "default": 4,
+          "description": "Spaces in one level of indentation. With tabs, how wide one counts.",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "line_endings": {
+          "default": "Unix",
+          "description": "LF for Unix, CRLF for Windows.",
+          "enum": [
+            "Unix",
+            "Windows"
+          ]
+        },
+        "no_call_parentheses": {
+          "default": false,
+          "deprecated": true,
+          "description": "Use call_parentheses instead.",
+          "type": "boolean"
+        },
+        "quote_style": {
+          "default": "AutoPreferDouble",
+          "description": "Quotes around strings. The Auto styles use the other quotes when that needs fewer escapes.",
+          "enum": [
+            "AutoPreferDouble",
+            "AutoPreferSingle",
+            "ForceDouble",
+            "ForceSingle"
+          ]
+        },
+        "sort_requires": {
+          "additionalProperties": false,
+          "description": "Sorting of requires.",
+          "properties": {
+            "enabled": {
+              "default": false,
+              "description": "Sort requires that are next to each other by name.",
+              "type": "boolean"
+            }
+          },
+          "type": "object"
+        },
+        "space_after_function_names": {
+          "default": "Never",
+          "description": "Where to put a space between the name of a function and its parentheses.",
+          "enum": [
+            "Never",
+            "Definitions",
+            "Calls",
+            "Always"
+          ]
+        },
+        "syntax": {
+          "default": "Luau",
+          "description": "The version of Lua to read.",
+          "enum": [
+            "All",
+            "Lua51",
+            "Lua52",
+            "Lua53",
+            "Lua54",
+            "Luau",
+            "LuaJIT"
+          ]
+        }
+      },
+      "type": "object"
+    },
+    "lint": {
+      "additionalProperties": false,
+      "description": "What would otherwise be in selene.toml, under the same names.",
+      "properties": {
+        "config": {
+          "additionalProperties": false,
+          "description": "Options of the rules that have some.",
+          "properties": {
+            "deprecated": {
+              "additionalProperties": false,
+              "properties": {
+                "allow": {
+                  "default": [],
+                  "description": "Deprecated names to accept, such as \"table.getn\".",
+                  "items": {
+                    "type": "string"
+                  },
+                  "type": "array"
+                }
+              },
+              "type": "object"
+            },
+            "empty_if": {
+              "additionalProperties": false,
+              "properties": {
+                "comments_count": {
+                  "default": false,
+                  "description": "Accept it when there is a comment inside.",
+                  "type": "boolean"
+                }
+              },
+              "type": "object"
+            },
+            "empty_loop": {
+              "additionalProperties": false,
+              "properties": {
+                "comments_count": {
+                  "default": false,
+                  "description": "Accept it when there is a comment inside.",
+                  "type": "boolean"
+                }
+              },
+              "type": "object"
+            },
+            "global_usage": {
+              "additionalProperties": false,
+              "properties": {
+                "ignore_pattern": {
+                  "description": "A regular expression for names to leave alone.",
+                  "type": "string"
+                }
+              },
+              "type": "object"
+            },
+            "high_cyclomatic_complexity": {
+              "additionalProperties": false,
+              "properties": {
+                "maximum_complexity": {
+                  "default": 40,
+                  "description": "Most paths through one function.",
+                  "maximum": 65535,
+                  "minimum": 0,
+                  "type": "integer"
+                }
+              },
+              "type": "object"
+            },
+            "multiple_statements": {
+              "additionalProperties": false,
+              "properties": {
+                "one_line_if": {
+                  "default": "break-return-only",
+                  "description": "Whether an if can be on one line.",
+                  "enum": [
+                    "allow",
+                    "deny",
+                    "break-return-only"
+                  ]
+                }
+              },
+              "type": "object"
+            },
+            "restricted_module_paths": {
+              "additionalProperties": false,
+              "properties": {
+                "restricted_paths": {
+                  "additionalProperties": {
+                    "type": "string"
+                  },
+                  "description": "Paths not to require, each with the message to show.",
+                  "type": "object"
+                }
+              },
+              "type": "object"
+            },
+            "shadowing": {
+              "additionalProperties": false,
+              "properties": {
+                "ignore_pattern": {
+                  "default": "^_",
+                  "description": "A regular expression for names to leave alone.",
+                  "type": "string"
+                }
+              },
+              "type": "object"
+            },
+            "unscoped_variables": {
+              "additionalProperties": false,
+              "properties": {
+                "ignore_pattern": {
+                  "default": "^_",
+                  "description": "A regular expression for names to leave alone.",
+                  "type": "string"
+                }
+              },
+              "type": "object"
+            },
+            "unused_variable": {
+              "additionalProperties": false,
+              "properties": {
+                "allow_unused_self": {
+                  "default": true,
+                  "description": "Accept methods that don't use self.",
+                  "type": "boolean"
+                },
+                "ignore_pattern": {
+                  "default": "^_",
+                  "description": "A regular expression for names to leave alone.",
+                  "type": "string"
+                }
+              },
+              "type": "object"
+            }
+          },
+          "type": "object"
+        },
+        "exclude": {
+          "default": [],
+          "description": "Globs of files to leave out.",
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "lints": {
+          "additionalProperties": false,
+          "description": "Another name for rules. Only one of them can be there.",
+          "properties": {
+            "almost_swapped": {
+              "enum": [
+                "allow",
+                "warn",
+                "deny"
+              ]
+            },
+            "bad_string_escape": {
+              "enum": [
+                "allow",
+                "warn",
+                "deny"
+              ]
+            },
+            "compare_nan": {
+              "enum": [
+                "allow",
+                "warn",
+                "deny"
+              ]
+            },
+            "constant_table_comparison": {
+              "enum": [
+                "allow",
+                "warn",
+                "deny"
+              ]
+            },
+            "deprecated": {
+              "enum": [
+                "allow",
+                "warn",
+                "deny"
+              ]
+            },
+            "divide_by_zero": {
+              "enum": [
+                "allow",
+                "warn",
+                "deny"
+              ]
+            },
+            "duplicate_keys": {
+              "enum": [
+                "allow",
+                "warn",
+                "deny"
+              ]
+            },
+            "empty_if": {
+              "enum": [
+                "allow",
+                "warn",
+                "deny"
+              ]
+            },
+            "empty_loop": {
+              "enum": [
+                "allow",
+                "warn",
+                "deny"
+              ]
+            },
+            "global_usage": {
+              "enum": [
+                "allow",
+                "warn",
+                "deny"
+              ]
+            },
+            "high_cyclomatic_complexity": {
+              "enum": [
+                "allow",
+                "warn",
+                "deny"
+              ]
+            },
+            "if_same_then_else": {
+              "enum": [
+                "allow",
+                "warn",
+                "deny"
+              ]
+            },
+            "ifs_same_cond": {
+              "enum": [
+                "allow",
+                "warn",
+                "deny"
+              ]
+            },
+            "incorrect_standard_library_use": {
+              "enum": [
+                "allow",
+                "warn",
+                "deny"
+              ]
+            },
+            "invalid_lint_filter": {
+              "enum": [
+                "allow",
+                "warn",
+                "deny"
+              ]
+            },
+            "manual_table_clone": {
+              "enum": [
+                "allow",
+                "warn",
+                "deny"
+              ]
+            },
+            "mismatched_arg_count": {
+              "enum": [
+                "allow",
+                "warn",
+                "deny"
+              ]
+            },
+            "mixed_table": {
+              "enum": [
+                "allow",
+                "warn",
+                "deny"
+              ]
+            },
+            "multiple_statements": {
+              "enum": [
+                "allow",
+                "warn",
+                "deny"
+              ]
+            },
+            "must_use": {
+              "enum": [
+                "allow",
+                "warn",
+                "deny"
+              ]
+            },
+            "parenthese_conditions": {
+              "enum": [
+                "allow",
+                "warn",
+                "deny"
+              ]
+            },
+            "restricted_module_paths": {
+              "enum": [
+                "allow",
+                "warn",
+                "deny"
+              ]
+            },
+            "roblox_incorrect_color3_new_bounds": {
+              "enum": [
+                "allow",
+                "warn",
+                "deny"
+              ]
+            },
+            "roblox_incorrect_roact_usage": {
+              "enum": [
+                "allow",
+                "warn",
+                "deny"
+              ]
+            },
+            "roblox_manual_fromscale_or_fromoffset": {
+              "enum": [
+                "allow",
+                "warn",
+                "deny"
+              ]
+            },
+            "roblox_suspicious_udim2_new": {
+              "enum": [
+                "allow",
+                "warn",
+                "deny"
+              ]
+            },
+            "shadowing": {
+              "enum": [
+                "allow",
+                "warn",
+                "deny"
+              ]
+            },
+            "suspicious_reverse_loop": {
+              "enum": [
+                "allow",
+                "warn",
+                "deny"
+              ]
+            },
+            "type_check_inside_call": {
+              "enum": [
+                "allow",
+                "warn",
+                "deny"
+              ]
+            },
+            "unbalanced_assignments": {
+              "enum": [
+                "allow",
+                "warn",
+                "deny"
+              ]
+            },
+            "undefined_variable": {
+              "enum": [
+                "allow",
+                "warn",
+                "deny"
+              ]
+            },
+            "unscoped_variables": {
+              "enum": [
+                "allow",
+                "warn",
+                "deny"
+              ]
+            },
+            "unused_variable": {
+              "enum": [
+                "allow",
+                "warn",
+                "deny"
+              ]
+            }
+          },
+          "type": "object"
+        },
+        "roblox-std-source": {
+          "default": "floating",
+          "description": "Not used by evi, which has its own standard library.",
+          "enum": [
+            "floating",
+            "pinned"
+          ]
+        },
+        "rules": {
+          "additionalProperties": false,
+          "description": "What to do about each rule.",
+          "properties": {
+            "almost_swapped": {
+              "enum": [
+                "allow",
+                "warn",
+                "deny"
+              ]
+            },
+            "bad_string_escape": {
+              "enum": [
+                "allow",
+                "warn",
+                "deny"
+              ]
+            },
+            "compare_nan": {
+              "enum": [
+                "allow",
+                "warn",
+                "deny"
+              ]
+            },
+            "constant_table_comparison": {
+              "enum": [
+                "allow",
+                "warn",
+                "deny"
+              ]
+            },
+            "deprecated": {
+              "enum": [
+                "allow",
+                "warn",
+                "deny"
+              ]
+            },
+            "divide_by_zero": {
+              "enum": [
+                "allow",
+                "warn",
+                "deny"
+              ]
+            },
+            "duplicate_keys": {
+              "enum": [
+                "allow",
+                "warn",
+                "deny"
+              ]
+            },
+            "empty_if": {
+              "enum": [
+                "allow",
+                "warn",
+                "deny"
+              ]
+            },
+            "empty_loop": {
+              "enum": [
+                "allow",
+                "warn",
+                "deny"
+              ]
+            },
+            "global_usage": {
+              "enum": [
+                "allow",
+                "warn",
+                "deny"
+              ]
+            },
+            "high_cyclomatic_complexity": {
+              "enum": [
+                "allow",
+                "warn",
+                "deny"
+              ]
+            },
+            "if_same_then_else": {
+              "enum": [
+                "allow",
+                "warn",
+                "deny"
+              ]
+            },
+            "ifs_same_cond": {
+              "enum": [
+                "allow",
+                "warn",
+                "deny"
+              ]
+            },
+            "incorrect_standard_library_use": {
+              "enum": [
+                "allow",
+                "warn",
+                "deny"
+              ]
+            },
+            "invalid_lint_filter": {
+              "enum": [
+                "allow",
+                "warn",
+                "deny"
+              ]
+            },
+            "manual_table_clone": {
+              "enum": [
+                "allow",
+                "warn",
+                "deny"
+              ]
+            },
+            "mismatched_arg_count": {
+              "enum": [
+                "allow",
+                "warn",
+                "deny"
+              ]
+            },
+            "mixed_table": {
+              "enum": [
+                "allow",
+                "warn",
+                "deny"
+              ]
+            },
+            "multiple_statements": {
+              "enum": [
+                "allow",
+                "warn",
+                "deny"
+              ]
+            },
+            "must_use": {
+              "enum": [
+                "allow",
+                "warn",
+                "deny"
+              ]
+            },
+            "parenthese_conditions": {
+              "enum": [
+                "allow",
+                "warn",
+                "deny"
+              ]
+            },
+            "restricted_module_paths": {
+              "enum": [
+                "allow",
+                "warn",
+                "deny"
+              ]
+            },
+            "roblox_incorrect_color3_new_bounds": {
+              "enum": [
+                "allow",
+                "warn",
+                "deny"
+              ]
+            },
+            "roblox_incorrect_roact_usage": {
+              "enum": [
+                "allow",
+                "warn",
+                "deny"
+              ]
+            },
+            "roblox_manual_fromscale_or_fromoffset": {
+              "enum": [
+                "allow",
+                "warn",
+                "deny"
+              ]
+            },
+            "roblox_suspicious_udim2_new": {
+              "enum": [
+                "allow",
+                "warn",
+                "deny"
+              ]
+            },
+            "shadowing": {
+              "enum": [
+                "allow",
+                "warn",
+                "deny"
+              ]
+            },
+            "suspicious_reverse_loop": {
+              "enum": [
+                "allow",
+                "warn",
+                "deny"
+              ]
+            },
+            "type_check_inside_call": {
+              "enum": [
+                "allow",
+                "warn",
+                "deny"
+              ]
+            },
+            "unbalanced_assignments": {
+              "enum": [
+                "allow",
+                "warn",
+                "deny"
+              ]
+            },
+            "undefined_variable": {
+              "enum": [
+                "allow",
+                "warn",
+                "deny"
+              ]
+            },
+            "unscoped_variables": {
+              "enum": [
+                "allow",
+                "warn",
+                "deny"
+              ]
+            },
+            "unused_variable": {
+              "enum": [
+                "allow",
+                "warn",
+                "deny"
+              ]
+            }
+          },
+          "type": "object"
+        },
+        "std": {
+          "default": "roblox",
+          "description": "The standard library. \"roblox+mine\" adds the one in mine.yml.",
+          "type": "string"
+        }
+      },
+      "type": "object"
+    },
+    "project": {
+      "allOf": [
+        {
+          "$ref": "#/definitions/ProjectConfig"
+        }
+      ],
+      "description": "The project's files, and its place on Roblox."
+    },
+    "rbx": {
+      "allOf": [
+        {
+          "$ref": "#/definitions/RbxConfig"
+        }
+      ],
+      "description": "The game on Roblox, for `evi rbx`."
+    },
+    "rustudio": {
+      "allOf": [
+        {
+          "$ref": "#/definitions/RustudioConfig"
+        }
+      ],
+      "description": "Rustudio, which is installed separately."
+    },
+    "studio": {
+      "allOf": [
+        {
+          "$ref": "#/definitions/StudioConfig"
+        }
+      ],
+      "description": "How `evi dev` opens Roblox Studio."
+    },
+    "test": {
+      "allOf": [
+        {
+          "$ref": "#/definitions/TestConfig"
+        }
+      ],
+      "description": "Settings for `evi test`."
+    },
+    "tools": {
+      "allOf": [
+        {
+          "$ref": "#/definitions/ToolsConfig"
+        }
+      ],
+      "description": "How to run each tool in evi."
+    }
+  },
+  "title": "evi.toml",
+  "type": "object"
+}

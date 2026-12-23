@@ -1,2 +1,6 @@
 [files]
 exclude = ["vendor/**", "target/**"]
+
+[[schemas]]
+path = "docs/src/evi.schema.json"
+include = ["**/evi.toml"]

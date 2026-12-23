@@ -6,7 +6,21 @@ with a `#` in front have no default.
 evi reads `evi.toml` from the folder that you run it in. `--config` picks another file.
 Paths in it start from the folder that you run evi in. evi stops at a setting
 that it doesn't know under `[assets]`, `[rbx]`, `[fmt]`, `[lint]`, `[analyze]` and `[tools]`.
-Anywhere else it says nothing, so check the spelling if one has no effect.
+Anywhere else it says nothing, but your editor can.
+
+## In your editor
+
+A new `evi.toml` starts with this line:
+
+```toml
+#:schema https://unreal-works.github.io/evi/evi.schema.json
+```
+
+With it, editors complete settings, show what they do, and mark the ones that don't
+exist. Add it to the top of an `evi.toml` that you already have. In VS Code, this needs
+an extension for TOML, such as
+[Even Better TOML](https://marketplace.visualstudio.com/items?itemName=tamasfe.even-better-toml)
+or [Tombi](https://marketplace.visualstudio.com/items?itemName=tombi-toml.tombi).
 
 ## Project
 

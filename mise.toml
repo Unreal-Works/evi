@@ -15,6 +15,10 @@ run = ["cargo fmt", "tombi format", "mise fmt"]
 [tasks.docs]
 run = "mdbook serve docs --open"
 
+# Needed after changes to the settings in src/config.rs or src/schema.rs.
+[tasks.schema]
+run = "cargo run --quiet -- schema > docs/src/evi.schema.json"
+
 # Needs Node for npm. See vendor/jest-roblox/README.md.
 [tasks.bundle-jest]
 dir = "vendor/jest-roblox"

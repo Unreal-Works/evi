@@ -1330,6 +1330,7 @@ dependencies = [
  "resvg",
  "rmp-serde",
  "rojo",
+ "schemars",
  "selene-lib",
  "serde",
  "serde_bytes",

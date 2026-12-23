@@ -28,6 +28,8 @@ work on, then run "Luau: Reload Language Server" in VS Code.
 
 You don't need the StyLua and selene extensions next to it.
 
+For `evi.toml` itself, get an [extension for TOML](config.md#in-your-editor).
+
 ## With the extension's own server
 
 If you'd rather keep the server that comes with the extension, let evi make its

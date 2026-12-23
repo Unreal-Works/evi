@@ -10,6 +10,7 @@ mod lsp;
 mod rbx;
 mod rojo_bridge;
 mod rustudio;
+mod schema;
 mod studio;
 mod testing;
 mod tools;
@@ -240,6 +241,10 @@ async fn run(cli: Cli) -> Result<()> {
                 rbx::publish(&config, env.as_deref(), &places, yes).await
             }
         },
+        Command::Schema => {
+            print!("{}", schema::render());
+            Ok(())
+        }
         Command::Plugin { args } => commands::plugin(&config, &args),
         Command::Lsp { args } => commands::lsp(&config, &args),
         Command::Rustudio { args } => commands::rustudio(&config, &args),

@@ -5,41 +5,61 @@ use std::path::{Path, PathBuf};
 
 use anyhow::{Context, Result, bail};
 use clap::ValueEnum;
+use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 
 pub const DEFAULT_CONFIG_FILE: &str = "evi.toml";
 
-#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+#[derive(Debug, Clone, Default, Serialize, Deserialize, JsonSchema)]
 #[serde(default)]
 pub struct EviConfig {
+    /// The project's files, and its place on Roblox.
     pub project: ProjectConfig,
+    /// How `evi dev` opens Roblox Studio.
     pub studio: StudioConfig,
+    /// The server that Studio connects to in `evi dev`.
     pub bridge: BridgeConfig,
+    /// The steps of `evi check`.
     pub checks: ChecksConfig,
     /// What would otherwise be in stylua.toml, under the same names.
+    #[schemars(schema_with = "crate::schema::fmt")]
     pub fmt: toml::Table,
     /// What would otherwise be in selene.toml, under the same names.
+    #[schemars(schema_with = "crate::schema::lint")]
     pub lint: toml::Table,
+    /// Settings for types, in `evi analyze` and the editor.
     pub analyze: AnalyzeConfig,
+    /// How to run each tool in evi.
     pub tools: ToolsConfig,
+    /// Rustudio, which is installed separately.
     pub rustudio: RustudioConfig,
+    /// Settings for `evi test`.
     pub test: TestConfig,
     /// Files that evi makes available to the game. Off without the section.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub assets: Option<AssetsConfig>,
+    /// The game on Roblox, for `evi rbx`.
     pub rbx: RbxConfig,
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Debug, Clone, Serialize, Deserialize, JsonSchema)]
 #[serde(default)]
 pub struct ProjectConfig {
+    /// Name of the project.
     pub name: String,
+    /// The Rojo project file, which says what goes where in the game.
     pub rojo_project: PathBuf,
+    /// Where `evi sourcemap` and `evi lsp` write.
     pub sourcemap_path: PathBuf,
+    /// Where `evi build` writes.
     pub build_output: PathBuf,
+    /// What fmt, lint, analyze and coverage look at.
     pub src_dirs: Vec<PathBuf>,
+    /// What `evi dev` opens instead of `build_output`.
     pub place_file: Option<PathBuf>,
+    /// A place on Roblox for `evi dev` to open. Needs `universe_id` too.
     pub place_id: Option<u64>,
+    /// The game that `place_id` is in.
     pub universe_id: Option<u64>,
 }
 
@@ -58,14 +78,17 @@ impl Default for ProjectConfig {
     }
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Debug, Clone, Serialize, Deserialize, JsonSchema)]
 #[serde(default)]
 pub struct StudioConfig {
+    /// Open Studio with `evi dev`.
     pub auto_open: bool,
     /// Make the Studio instance opened by `evi dev` connect to its dev server
     /// automatically. Only applies to local place files.
     pub auto_connect: bool,
+    /// The program to open instead of the installed Studio.
     pub bin: Option<PathBuf>,
+    /// More arguments for Studio.
     pub args: Vec<String>,
     /// Studio's content folder, which `rbxasset://` paths are loaded from. evi
     /// finds it by itself in the usual places.
@@ -84,16 +107,24 @@ impl Default for StudioConfig {
     }
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Debug, Clone, Serialize, Deserialize, JsonSchema)]
 #[serde(default)]
 pub struct BridgeConfig {
+    /// Turning this off turns `syncback` off too.
     pub enabled: bool,
+    /// Address that Studio connects to.
     pub listen_host: String,
+    /// Port that Studio connects to.
     pub listen_port: u16,
+    /// Not used yet.
     pub upstream_port: u16,
+    /// Not used yet.
     pub format_on_write: bool,
+    /// Not used yet.
     pub lint_on_sync: bool,
+    /// Not used yet.
     pub intercept_open: bool,
+    /// Write changes from Studio to your files.
     pub syncback: bool,
 }
 
@@ -112,11 +143,14 @@ impl Default for BridgeConfig {
     }
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Debug, Clone, Serialize, Deserialize, JsonSchema)]
 #[serde(default)]
 pub struct ChecksConfig {
+    /// Check the formatting.
     pub fmt: bool,
+    /// Look for likely mistakes.
     pub lint: bool,
+    /// Check types.
     pub analyze: bool,
 }
 
@@ -132,7 +166,7 @@ impl Default for ChecksConfig {
 
 /// Rustudio is installed by the user, not by evi, so there is no `enabled`
 /// or version here: evi uses whichever Rustudio it discovers.
-#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+#[derive(Debug, Clone, Default, Serialize, Deserialize, JsonSchema)]
 #[serde(default)]
 pub struct RustudioConfig {
     /// Path or command name of the Rustudio binary. When unset, evi checks
@@ -144,7 +178,7 @@ pub struct RustudioConfig {
 
 /// Settings for `evi test`. Jest's own options, such as `testMatch` or
 /// `setupFiles`, belong in the project's `jest.config.luau`.
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Debug, Clone, Serialize, Deserialize, JsonSchema)]
 #[serde(default)]
 pub struct TestConfig {
     /// Jest to test with. When unset, evi uses the project's own Jest if the
@@ -156,6 +190,7 @@ pub struct TestConfig {
     /// Where in the DataModel evi puts the bundled Jest (or a file passed to
     /// `jest`). The first entry is a Roblox service and the last is the folder
     /// holding `JestGlobals`.
+    #[schemars(length(min = 2))]
     pub jest_path: Vec<String>,
     /// Seconds of Play before the run is stopped.
     pub timeout: f32,
@@ -163,6 +198,7 @@ pub struct TestConfig {
     pub script_timeout: f32,
     /// Let the game's own scripts run alongside the tests.
     pub run_scripts: bool,
+    /// Which code the tests run.
     pub coverage: CoverageConfig,
 }
 
@@ -179,18 +215,21 @@ impl Default for TestConfig {
     }
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Debug, Clone, Serialize, Deserialize, JsonSchema)]
 #[serde(default)]
 pub struct CoverageConfig {
+    /// Collect coverage in every `evi test`.
     pub enabled: bool,
     /// Where file reports are written.
     pub directory: PathBuf,
+    /// The reports to make.
     pub reporters: Vec<CoverageReporter>,
     /// Globs of files to report even when no test loads them. When empty, the
     /// report lists the files that the tests loaded.
     pub include: Vec<String>,
     /// Globs of files to leave out.
     pub exclude: Vec<String>,
+    /// Lowest accepted percentages. A run below one of them fails.
     pub threshold: CoverageThreshold,
 }
 
@@ -207,7 +246,7 @@ impl Default for CoverageConfig {
     }
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, ValueEnum)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, JsonSchema, ValueEnum)]
 #[serde(rename_all = "kebab-case")]
 pub enum CoverageReporter {
     /// Table in the terminal.
@@ -223,23 +262,28 @@ pub enum CoverageReporter {
 }
 
 /// Lowest accepted percentages. A run below one of them fails.
-#[derive(Debug, Clone, Copy, Default, Serialize, Deserialize)]
+#[derive(Debug, Clone, Copy, Default, Serialize, Deserialize, JsonSchema)]
 #[serde(default)]
 pub struct CoverageThreshold {
+    /// Lowest accepted percentage of statements.
     pub statements: Option<f64>,
+    /// Lowest accepted percentage of branches.
     pub branches: Option<f64>,
+    /// Lowest accepted percentage of functions.
     pub functions: Option<f64>,
+    /// Lowest accepted percentage of lines.
     pub lines: Option<f64>,
 }
 
 /// Settings for the images, sounds and other files that the game uses.
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Debug, Clone, Serialize, Deserialize, JsonSchema)]
 #[serde(default, deny_unknown_fields)]
 pub struct AssetsConfig {
     /// Folder with the asset files, or a glob such as `assets/**/*.png`.
     pub path: String,
     /// The Luau module that names them. evi writes it, Git should ignore it.
     pub output: PathBuf,
+    /// How folders look in the module.
     pub style: AssetStyle,
     /// Keep file extensions in the names.
     pub extensions: bool,
@@ -288,19 +332,22 @@ impl AssetsConfig {
     }
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Debug, Clone, Serialize, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct AssetInput {
+    /// Folder with the asset files, or a glob such as `assets/**/*.png`.
     pub path: String,
+    /// The Luau module that names them. evi writes it, Git should ignore it.
     pub output: PathBuf,
     /// Overrides `bleed` of [assets].
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub bleed: Option<bool>,
+    /// Assets that are already on Roblox and have no file here.
     #[serde(default)]
     pub existing: BTreeMap<String, u64>,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(rename_all = "lowercase")]
 pub enum AssetStyle {
     /// Folders become tables: `assets.ui.coin`.
@@ -310,7 +357,7 @@ pub enum AssetStyle {
 }
 
 /// The game's side on Roblox.
-#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+#[derive(Debug, Clone, Default, Serialize, Deserialize, JsonSchema)]
 #[serde(default, deny_unknown_fields)]
 pub struct RbxConfig {
     /// The game, also called an experience.
@@ -326,17 +373,22 @@ pub struct RbxConfig {
     /// unless this says otherwise.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub badge_payment_source: Option<CreatorType>,
+    /// Developer products, each with a key of your own.
     #[serde(skip_serializing_if = "BTreeMap::is_empty")]
     pub products: BTreeMap<String, ProductConfig>,
+    /// Game passes, each with a key of your own.
     #[serde(skip_serializing_if = "BTreeMap::is_empty")]
     pub passes: BTreeMap<String, PassConfig>,
+    /// Badges, each with a key of your own.
     #[serde(skip_serializing_if = "BTreeMap::is_empty")]
     pub badges: BTreeMap<String, BadgeConfig>,
     /// Settings of the game itself.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub game: Option<GameConfig>,
+    /// Places besides the one that players start in, each with a key of your own.
     #[serde(skip_serializing_if = "BTreeMap::is_empty")]
     pub places: BTreeMap<String, PlaceConfig>,
+    /// Pictures of the game.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub thumbnails: Option<ThumbnailsConfig>,
     /// Goes in front of the name of the game and its places. Meant for copies.
@@ -345,16 +397,21 @@ pub struct RbxConfig {
     /// Copies of the game, such as one for testing. Each has its own `universe`
     /// and can replace any other setting.
     #[serde(skip_serializing_if = "BTreeMap::is_empty")]
+    #[schemars(with = "BTreeMap<String, serde_json::Value>")] // src/schema.rs has the rest
     pub environments: BTreeMap<String, toml::Table>,
 }
 
 /// A developer product, which players can buy again and again.
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Debug, Clone, Serialize, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct ProductConfig {
+    /// Name on Roblox.
     pub name: String,
+    /// What players read about it on Roblox.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub description: Option<String>,
+    /// In Robux.
+    #[schemars(range(min = 1))]
     pub price: u64,
     /// An image file.
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -365,60 +422,74 @@ pub struct ProductConfig {
 }
 
 /// A game pass, which players buy once.
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Debug, Clone, Serialize, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct PassConfig {
+    /// Name on Roblox.
     pub name: String,
+    /// What players read about it on Roblox.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub description: Option<String>,
+    /// In Robux.
     #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[schemars(range(min = 1))]
     pub price: Option<u64>,
     /// A new pass with a price goes on sale unless this is false.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub is_for_sale: Option<bool>,
+    /// An image file.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub icon: Option<PathBuf>,
+    /// Use this one on Roblox. Only needed when evi can't find it by its name.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub id: Option<u64>,
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Debug, Clone, Serialize, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct BadgeConfig {
+    /// Name on Roblox.
     pub name: String,
+    /// What players read about it on Roblox.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub description: Option<String>,
+    /// Whether players can earn it.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub is_enabled: Option<bool>,
-    /// Roblox doesn't take a new badge without one.
+    /// An image file. Roblox doesn't take a new badge without one.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub icon: Option<PathBuf>,
+    /// Use this one on Roblox. Only needed when evi can't find it by its name.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub id: Option<u64>,
 }
 
 /// What isn't set here stays the way it is on Roblox.
-#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+#[derive(Debug, Clone, Default, Serialize, Deserialize, JsonSchema)]
 #[serde(default, deny_unknown_fields)]
 pub struct GameConfig {
+    /// Name on Roblox.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub name: Option<String>,
     /// A square image file.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub icon: Option<PathBuf>,
+    /// What players read about it on Roblox.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub description: Option<String>,
+    /// Devices that can play the game.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub playable_devices: Option<Vec<Device>>,
     /// Most players in one server.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub max_players: Option<u64>,
+    /// In Robux, 0 for free, or "disabled".
     #[serde(skip_serializing_if = "Option::is_none")]
     pub private_server_cost: Option<PrivateServerCost>,
 }
 
 /// Pictures of the game. An empty list leaves them the way they are.
-#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+#[derive(Debug, Clone, Default, Serialize, Deserialize, JsonSchema)]
 #[serde(default, deny_unknown_fields)]
 pub struct ThumbnailsConfig {
     /// On the game's page, in this order.
@@ -430,14 +501,16 @@ pub struct ThumbnailsConfig {
     pub home_page: Vec<PathBuf>,
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Debug, Clone, Serialize, Deserialize, JsonSchema)]
 #[serde(untagged)]
 pub enum ThumbnailConfig {
     Path(PathBuf),
     Described { image: PathBuf, alt_text: String },
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
+#[derive(
+    Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize, JsonSchema,
+)]
 #[serde(rename_all = "lowercase")]
 pub enum Device {
     Computer,
@@ -447,7 +520,7 @@ pub enum Device {
     Vr,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(untagged)]
 pub enum PrivateServerCost {
     /// In Robux, with 0 for free.
@@ -455,17 +528,21 @@ pub enum PrivateServerCost {
     Word(PrivateServers),
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(rename_all = "lowercase")]
 pub enum PrivateServers {
     Disabled,
 }
 
 /// A place besides the one that players start in.
-#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+#[derive(Debug, Clone, Default, Serialize, Deserialize, JsonSchema)]
 #[serde(default, deny_unknown_fields)]
+#[schemars(extend("required" = ["name"]))]
 pub struct PlaceConfig {
+    /// Name on Roblox.
+    #[schemars(extend("default" = null))]
     pub name: String,
+    /// What players read about it on Roblox.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub description: Option<String>,
     /// Most players in one server.
@@ -480,6 +557,7 @@ pub struct PlaceConfig {
     /// Make the place when the game doesn't have it. Roblox can't delete one.
     #[serde(skip_serializing_if = "std::ops::Not::not")]
     pub create: bool,
+    /// Use this one on Roblox. Only needed when evi can't find it by its name.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub id: Option<u64>,
 }
@@ -552,10 +630,12 @@ fn merge(base: &mut toml::Table, changes: &toml::Table) {
     }
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 pub struct Creator {
+    /// Whether a user or a group owns it.
     #[serde(rename = "type")]
     pub kind: CreatorType,
+    /// ID of the user or group.
     pub id: u64,
 }
 
@@ -569,20 +649,25 @@ impl fmt::Display for Creator {
     }
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(rename_all = "lowercase")]
 pub enum CreatorType {
     User,
     Group,
 }
 
-#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+#[derive(Debug, Clone, Default, Serialize, Deserialize, JsonSchema)]
 #[serde(default)]
 pub struct ToolsConfig {
+    /// Builds places and sourcemaps.
     pub rojo: ToolEntry,
+    /// Lints, for `evi lint`.
     pub selene: ToolEntry,
+    /// Installs packages.
     pub wally: ToolEntry,
+    /// Checks types, for `evi analyze`.
     pub luau_lsp: ToolEntry,
+    /// Formats, for `evi fmt`.
     pub stylua: ToolEntry,
 }
 
@@ -605,7 +690,7 @@ impl StyleSections {
 }
 
 /// How strict Luau is with files that don't say so themselves.
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(rename_all = "lowercase")]
 pub enum LanguageMode {
     #[default]
@@ -614,7 +699,7 @@ pub enum LanguageMode {
     Nocheck,
 }
 
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(rename_all = "lowercase")]
 pub enum LuauSolver {
     #[default]
@@ -631,7 +716,7 @@ impl LuauSolver {
     }
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(untagged)]
 pub enum FflagValue {
     Bool(bool),
@@ -650,15 +735,20 @@ impl FflagValue {
 }
 
 /// Settings for types, in `evi analyze` and the editor.
-#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+#[derive(Debug, Clone, Default, Serialize, Deserialize, JsonSchema)]
 #[serde(default, deny_unknown_fields)]
 pub struct AnalyzeConfig {
+    /// The type solver of Luau.
     pub solver: LuauSolver,
+    /// Globs of files to leave out, besides those of installed packages.
     pub ignore: Vec<String>,
+    /// Extra Luau FFlags.
     pub fflags: BTreeMap<String, FflagValue>,
+    /// How strict Luau is with files that don't say so themselves.
     pub language_mode: LanguageMode,
     /// Luau's own lints by name, with `*` for all of them.
     pub lint: BTreeMap<String, bool>,
+    /// Fail when there is one of these lints, instead of only showing it.
     pub lint_errors: bool,
     /// Names that count as defined everywhere.
     pub globals: Vec<String>,
@@ -678,11 +768,15 @@ pub struct LuauLspConfig {
 }
 
 /// How to run a tool. What it does is up to the section of its command.
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Debug, Clone, Serialize, Deserialize, JsonSchema)]
 #[serde(default, deny_unknown_fields)]
 pub struct ToolEntry {
+    /// Turning this off makes the commands that need the tool fail. `evi check` skips
+    /// it.
     pub enabled: bool,
+    /// Run this program instead of the one in evi.
     pub bin: Option<PathBuf>,
+    /// More arguments for the tool.
     pub args: Vec<String>,
 }
 
@@ -736,7 +830,9 @@ impl EviConfig {
 
 pub fn render_default_toml(project_name: &str, rojo_project: &str) -> String {
     format!(
-        r#"[project]
+        r#"#:schema {schema}
+
+[project]
 name = "{project_name}"
 rojo_project = "{rojo_project}"
 sourcemap_path = "sourcemap.json"
@@ -819,7 +915,8 @@ output = "src/shared/assets.luau"
 # [rbx]
 # universe = 0
 # creator = {{ type = "group", id = 0 }}
-"#
+"#,
+        schema = crate::schema::URL,
     )
 }
 
