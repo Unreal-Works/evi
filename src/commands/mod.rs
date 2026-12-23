@@ -86,7 +86,7 @@ fn scaffold_starter_project(project_name: &str) -> Result<()> {
         (
             ".gitignore",
             "# Installed or written by evi\n/Packages/\n/ServerPackages/\n/DevPackages/\n\
-             /build/\n/coverage/\n/sourcemap.json\n/src/shared/assets.luau\n\n# Secrets\n.env\n",
+             /build/\n/coverage/\n/src/shared/assets.luau\n\n# Secrets\n.env\n",
         ),
         // Both sides of a merge are always wanted.
         (".gitattributes", "evi.lock merge=union\n"),
@@ -497,48 +497,23 @@ pub fn rustudio(config: &EviConfig, args: &[String]) -> Result<()> {
     rustudio::run_raw(&config.rustudio, args)
 }
 
-pub fn sourcemap(
-    config: &EviConfig,
-    project: Option<&Path>,
-    output: Option<&Path>,
-    watch: bool,
-    args: &[String],
-) -> Result<()> {
+/// Write a sourcemap for evi's own use: with every instance, and with paths that
+/// hold wherever the project file is.
+pub fn full_sourcemap(config: &EviConfig, project: Option<&Path>, output: &Path) -> Result<()> {
     let project = project.unwrap_or(&config.project.rojo_project);
-    let output = output.unwrap_or(&config.project.sourcemap_path);
-    let mut full_args = vec![
+    let args = [
         "sourcemap".to_string(),
         project.display().to_string(),
         "-o".to_string(),
         output.display().to_string(),
+        "--include-non-scripts".to_string(),
+        "--absolute".to_string(),
     ];
-    if watch {
-        full_args.push("--watch".to_string());
+    if !tools::run_override_if_configured(ToolKind::Rojo, &config.tools.rojo, &args)? {
+        tools::rojo::run_raw(&config.tools.rojo, &args)?;
     }
-    full_args.extend_from_slice(args);
-    if !tools::run_override_if_configured(ToolKind::Rojo, &config.tools.rojo, &full_args)? {
-        tools::rojo::sourcemap(&config.tools.rojo, project, output, watch, args)?;
-    }
-    // A watched sourcemap is only ever written by Rojo itself.
-    if !watch {
-        describe_injected(output, &config.test.jest_path);
-    }
+    describe_injected(output, &config.test.jest_path);
     Ok(())
-}
-
-/// Write a sourcemap for evi's own use: with every instance, and with paths that
-/// hold wherever the project file is.
-pub fn full_sourcemap(config: &EviConfig, project: Option<&Path>, output: &Path) -> Result<()> {
-    sourcemap(
-        config,
-        project,
-        Some(output),
-        false,
-        &[
-            "--include-non-scripts".to_string(),
-            "--absolute".to_string(),
-        ],
-    )
 }
 
 /// Run `action` without the messages about files that nobody will look for, such
@@ -561,30 +536,6 @@ pub fn describe_injected(sourcemap: &Path, jest_path: &[String]) {
     if let Err(err) = testing::jest::add_to_sourcemap(sourcemap, jest_path) {
         tracing::warn!("analysis can't see the bundled Jest: {err:#}");
     }
-}
-
-pub fn syncback(
-    config: &EviConfig,
-    project: Option<&Path>,
-    input: &Path,
-    dry_run: bool,
-    args: &[String],
-) -> Result<()> {
-    let project = project.unwrap_or(&config.project.rojo_project);
-    let mut full_args = vec![
-        "syncback".to_string(),
-        project.display().to_string(),
-        "--input".to_string(),
-        input.display().to_string(),
-    ];
-    if dry_run {
-        full_args.push("--dry-run".to_string());
-    }
-    full_args.extend_from_slice(args);
-    if tools::run_override_if_configured(ToolKind::Rojo, &config.tools.rojo, &full_args)? {
-        return Ok(());
-    }
-    tools::rojo::syncback(&config.tools.rojo, project, input, dry_run, args)
 }
 
 fn record_check_failure(

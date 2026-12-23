@@ -56,7 +56,7 @@ fn a_new_file_has_a_value_without_a_key() {
     project.write("assets/ui/coin.png", PNG);
     project.write("assets/Logo.SVG", SVG);
     project.write("assets/notes.txt", "not an asset");
-    project.succeed(&["sourcemap"]);
+    project.succeed(&["build", "--local"]);
 
     let module = project.read(MODULE);
     assert!(module.contains("coin = \"rbxasset://evi/"), "{module}");
@@ -101,20 +101,20 @@ fn renames_deletes_and_clashes_are_noticed() {
     let project = Project::new();
     project.write("assets/coin.png", PNG);
     lock_for(&project, "assets/coin.png", 12345);
-    project.succeed(&["sourcemap"]);
+    project.succeed(&["build", "--local"]);
 
     fs::rename(
         project.path("assets/coin.png"),
         project.path("assets/gold.png"),
     )
     .expect("rename");
-    project.succeed(&["sourcemap"]);
+    project.succeed(&["build", "--local"]);
     let module = project.read(MODULE);
     assert!(module.contains("gold = \""), "{module}");
     assert!(!module.contains("coin"), "{module}");
 
     project.write("assets/gold.ogg", "sound");
-    let clash = project.run(&["sourcemap"]);
+    let clash = project.run(&["build", "--local"]);
     assert!(!clash.status.success());
     let message = text(&clash);
     assert!(

@@ -15,13 +15,11 @@ const KEY: &str = "test-key";
 /// A group's game with an image, a sound, and a drawing.
 fn game() -> Project {
     let project = Project::new();
-    let config = project.read("evi.toml").replace("# [rbx]", "[rbx]");
-    let config = format!(
-        "{}\ncreator = {{ type = \"group\", id = 7 }}\n",
-        without_creator(&config)
-    );
     // With Rustudio as the Studio, uploaded files would stay local as well.
-    let config = config.replace("[studio]", "[studio]\nbin = \"RobloxStudioBeta.exe\"");
+    let config = format!(
+        "{}\n[studio]\nbin = \"RobloxStudioBeta.exe\"\n\n[rbx]\ncreator = {{ type = \"group\", id = 7 }}\n",
+        project.read("evi.toml"),
+    );
     project.write("evi.toml", config);
     project.write("assets/ui/coin.png", PNG);
     project.write("assets/hit.ogg", b"OggS not really");

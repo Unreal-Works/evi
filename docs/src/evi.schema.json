@@ -944,7 +944,7 @@
         },
         "sourcemap_path": {
           "default": "sourcemap.json",
-          "description": "Where `evi sourcemap` writes.",
+          "description": "The sourcemap for analysis when there is no Rojo project to make one from.",
           "type": "string"
         },
         "src_dirs": {

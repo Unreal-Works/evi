@@ -47,12 +47,15 @@ evi also works without an `evi.toml`. It then uses the [defaults](config.md).
 
 ## Bring in a place
 
-`evi syncback` turns a place from Studio into files, wherever the project file has a
-`$path` for them:
+Rojo's `syncback` turns a place from Studio into files, wherever the project file has
+a `$path` for them:
 
 ```sh
-evi syncback --input game.rbxl --dry-run   # only count the changes
-evi syncback --input game.rbxl             # asks, then writes them
+# Only count the changes
+evi tool rojo syncback default.project.json --input game.rbxl --dry-run
+
+# Asks, then writes them
+evi tool rojo syncback default.project.json --input game.rbxl
 ```
 
 It also removes files that the place doesn't have, so commit your work first.
@@ -74,7 +77,6 @@ game:
 ```text
 /build/
 /coverage/
-/sourcemap.json
 /src/shared/assets.luau
 ```
 

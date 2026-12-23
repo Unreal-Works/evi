@@ -33,12 +33,12 @@ For `evi.toml` itself, get an [extension for TOML](config.md#in-your-editor).
 
 ## With the extension's own server
 
-If you'd rather keep the server that comes with the extension, let evi make its
-sourcemap:
+If you'd rather keep the server that comes with the extension, let evi's Rojo
+make its sourcemap:
 
 ```json
 {
-  "luau-lsp.sourcemap.generatorCommand": "evi sourcemap",
+  "luau-lsp.sourcemap.generatorCommand": "evi tool rojo sourcemap default.project.json --include-non-scripts -o sourcemap.json",
   "luau-lsp.sourcemap.useVSCodeWatcher": true
 }
 ```

@@ -328,14 +328,11 @@ fn mistakes_are_found_before_anything_is_sent() {
 fn the_module_passes_evi_check() {
     let project = Project::new();
     let config = project.read("evi.toml");
-    let start = config
-        .find("# The game on Roblox")
-        .expect("template has [rbx]");
     let dev = "[rbx.environments.dev]\nuniverse = 6\n[rbx.environments.dev.products.extra]\n\
                name = \"2x \\\"Coins\\\"\"\nprice = 1\n";
     project.write(
         "evi.toml",
-        format!("{}{}\n{dev}", &config[..start], SHOP.trim_start()),
+        format!("{config}\n{}\n{dev}", SHOP.trim_start()),
     );
     project.write(
         "src/shared/Use.luau",

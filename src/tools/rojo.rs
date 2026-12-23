@@ -49,47 +49,6 @@ pub fn build(
     Options::run_from_args_with_hook(args, tree_hook)
 }
 
-pub fn sourcemap(
-    entry: &ToolEntry,
-    project: &Path,
-    output: &Path,
-    watch: bool,
-    extra_args: &[String],
-) -> Result<()> {
-    ensure_parent_dir(output)?;
-    let mut args = vec![
-        "sourcemap".to_string(),
-        project.display().to_string(),
-        "-o".to_string(),
-        output.display().to_string(),
-    ];
-    if watch {
-        args.push("--watch".to_string());
-    }
-    args.extend_from_slice(extra_args);
-    run_raw(entry, &args)
-}
-
-pub fn syncback(
-    entry: &ToolEntry,
-    project: &Path,
-    input: &Path,
-    dry_run: bool,
-    extra_args: &[String],
-) -> Result<()> {
-    let mut args = vec![
-        "syncback".to_string(),
-        project.display().to_string(),
-        "--input".to_string(),
-        input.display().to_string(),
-    ];
-    if dry_run {
-        args.push("--dry-run".to_string());
-    }
-    args.extend_from_slice(extra_args);
-    run_raw(entry, &args)
-}
-
 pub fn plugin(entry: &ToolEntry, extra_args: &[String]) -> Result<()> {
     let mut args = vec!["plugin".to_string()];
     args.extend_from_slice(extra_args);

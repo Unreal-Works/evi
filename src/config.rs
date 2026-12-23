@@ -53,7 +53,7 @@ pub struct ProjectConfig {
     pub name: String,
     /// The Rojo project file, which says what goes where in the game.
     pub rojo_project: PathBuf,
-    /// Where `evi sourcemap` writes.
+    /// The sourcemap for analysis when there is no Rojo project to make one from.
     pub sourcemap_path: PathBuf,
     /// Where `evi build` writes.
     pub build_output: PathBuf,
@@ -853,95 +853,20 @@ impl EviConfig {
 }
 
 pub fn render_default_toml(project_name: &str, rojo_project: &str) -> String {
-    format!(
-        r#"#:schema {schema}
-
-[project]
-name = "{project_name}"
-rojo_project = "{rojo_project}"
-sourcemap_path = "sourcemap.json"
-build_output = "build/game.rbxl"
-src_dirs = ["src"]
-# place_file = "build/game.rbxl"
-# place_id = 0
-# universe_id = 0
-
-[studio]
-auto_open = false
-auto_connect = true
-# bin = "vinegar"
-args = []
-
-[bridge]
-enabled = true
-listen_host = "127.0.0.1"
-listen_port = 34872
-upstream_port = 34873
-format_on_write = false
-lint_on_sync = false
-intercept_open = true
-syncback = true
-
-[checks]
-fmt = true
-lint = true
-analyze = true
-
-[tools.rojo]
-enabled = true
-args = []
-
-[tools.selene]
-enabled = true
-args = []
-
-[tools.wally]
-enabled = true
-args = []
-
-[tools.luau_lsp]
-enabled = true
-args = []
-
-[tools.stylua]
-enabled = true
-args = []
-
-# Rustudio is installed separately and discovered automatically.
-[rustudio]
-# bin = "rustudio"
-args = []
-
-[test]
-# jest = "game.ReplicatedStorage.DevPackages.Jest"
-jest_path = ["ReplicatedStorage", "Jest"]
-timeout = 60
-script_timeout = 30
-run_scripts = false
-
-[test.coverage]
-enabled = false
-directory = "coverage"
-reporters = ["text", "lcov"]
-include = []
-exclude = []
-
-# [test.coverage.threshold]
-# statements = 80
-
-# Files in this folder are ready to use in Studio: `assets/ui/coin.png` is
-# `ui.coin` in the module that evi writes to `output`.
-[assets]
-path = "assets"
-output = "src/shared/assets.luau"
-
-# The game on Roblox, for `evi rbx`. Assets are uploaded to its creator.
-# [rbx]
-# universe = 0
-# creator = {{ type = "group", id = 0 }}
-"#,
+    let default_project = ProjectConfig::default().rojo_project;
+    let mut out = format!(
+        "#:schema {schema}\n\n[project]\nname = {name}\n",
         schema = crate::schema::URL,
-    )
+        name = toml::Value::from(project_name),
+    );
+    if Path::new(rojo_project) != default_project {
+        out.push_str(&format!(
+            "rojo_project = {}\n",
+            toml::Value::from(rojo_project)
+        ));
+    }
+    out.push_str("\n[assets]\n");
+    out
 }
 
 #[cfg(test)]
@@ -951,8 +876,15 @@ mod tests {
     #[test]
     fn default_template_parses() {
         let template = render_default_toml("demo", "default.project.json");
+        assert!(!template.contains("default.project.json"), "{template}");
+        assert!(!template.contains("[bridge]"), "{template}");
+        assert!(!template.contains("path = "), "{template}");
         let parsed: EviConfig = toml::from_str(&template).expect("default template should parse");
         assert_eq!(parsed.project.name, "demo");
+        assert_eq!(
+            parsed.project.rojo_project,
+            Path::new("default.project.json")
+        );
         assert_eq!(parsed.bridge.listen_port, 34872);
         assert_eq!(parsed.bridge.upstream_port, 34873);
         assert!(parsed.tools.rojo.enabled);
@@ -970,6 +902,10 @@ mod tests {
             parsed.test.coverage.reporters,
             [CoverageReporter::Text, CoverageReporter::Lcov]
         );
+
+        let custom = render_default_toml("demo", "game.project.json");
+        let parsed: EviConfig = toml::from_str(&custom).expect("custom template should parse");
+        assert_eq!(parsed.project.rojo_project, Path::new("game.project.json"));
     }
 
     #[test]

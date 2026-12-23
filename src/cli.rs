@@ -28,7 +28,7 @@ const COMMAND_SECTIONS: &[CommandSection] = &[
     CommandSection {
         title: "project",
         color: AnsiColor::Cyan,
-        commands: &["init", "dev", "build", "syncback", "sourcemap", "run"],
+        commands: &["init", "dev", "build", "run"],
     },
     CommandSection {
         title: "quality",
@@ -242,44 +242,6 @@ pub enum Command {
         local: bool,
 
         /// Extra arguments forwarded directly to the underlying build tool.
-        #[arg(last = true)]
-        args: Vec<String>,
-    },
-
-    /// Pull instances from a Roblox place or model file back to the filesystem.
-    Syncback {
-        /// Path to the source rbxl or rbxm file.
-        #[arg(long, short)]
-        input: PathBuf,
-
-        /// Path to the project file.
-        #[arg(long, short)]
-        project: Option<PathBuf>,
-
-        /// Preview changes without writing files.
-        #[arg(long)]
-        dry_run: bool,
-
-        /// Extra arguments forwarded directly to the underlying syncback tool.
-        #[arg(last = true)]
-        args: Vec<String>,
-    },
-
-    /// Generate a sourcemap for the Roblox project.
-    Sourcemap {
-        /// Path to the project file.
-        #[arg(long, short)]
-        project: Option<PathBuf>,
-
-        /// Output path for sourcemap.json.
-        #[arg(long, short)]
-        output: Option<PathBuf>,
-
-        /// Keep updating the sourcemap when files change.
-        #[arg(long, short)]
-        watch: bool,
-
-        /// Extra arguments forwarded directly to the underlying sourcemap tool.
         #[arg(last = true)]
         args: Vec<String>,
     },

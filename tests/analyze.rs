@@ -27,6 +27,19 @@ fn project() -> Project {
     project
 }
 
+/// Has Rojo write the project's own sourcemap.
+fn write_sourcemap(project: &Project) {
+    project.succeed(&[
+        "tool",
+        "rojo",
+        "sourcemap",
+        "default.project.json",
+        "--include-non-scripts",
+        "-o",
+        SOURCEMAP,
+    ]);
+}
+
 /// Runs evi with a temporary folder of its own, and checks that no sourcemap
 /// stays behind in it.
 fn run(project: &Project, args: &[&str]) -> (bool, String) {
@@ -101,7 +114,7 @@ fn an_explicit_sourcemap_has_to_exist_and_be_the_only_one() {
         &["analyze", "--sourcemap", "nope.json"],
         "the sourcemap nope.json does not exist",
     );
-    project.succeed(&["sourcemap", "--", "--include-non-scripts"]);
+    write_sourcemap(&project);
     passes(&project, &["analyze", "--sourcemap", SOURCEMAP]);
     fails(
         &project,
@@ -125,9 +138,10 @@ fn finds_files_of_a_project_file_in_another_folder() {
         .replace("\"src/", "\"../src/");
     project.write("rojo/game.project.json", nested);
     fs::remove_file(project.path("default.project.json")).expect("remove project file");
-    let config = project
-        .read("evi.toml")
-        .replace("default.project.json", "rojo/game.project.json");
+    let config = project.read("evi.toml").replace(
+        "[project]\n",
+        "[project]\nrojo_project = \"rojo/game.project.json\"\n",
+    );
     project.write("evi.toml", config);
     passes(&project, &["analyze"]);
 }
@@ -135,7 +149,7 @@ fn finds_files_of_a_project_file_in_another_folder() {
 #[test]
 fn uses_the_existing_sourcemap_without_a_rojo_project() {
     let project = project();
-    project.succeed(&["sourcemap", "--", "--include-non-scripts"]);
+    write_sourcemap(&project);
     fs::remove_file(project.path("default.project.json")).expect("remove project file");
     passes(&project, &["analyze"]);
     fs::remove_file(project.path(SOURCEMAP)).expect("remove sourcemap");
@@ -145,7 +159,7 @@ fn uses_the_existing_sourcemap_without_a_rojo_project() {
 #[test]
 fn a_broken_project_file_is_an_error() {
     let project = project();
-    project.succeed(&["sourcemap", "--", "--include-non-scripts"]);
+    write_sourcemap(&project);
     project.write("default.project.json", "{ \"name\": ");
     for command in ["analyze", "check"] {
         fails(
@@ -164,7 +178,7 @@ fn accepts_the_old_check_setting() {
     assert!(!config.contains("sourcemap = "), "{config}");
     project.write(
         "evi.toml",
-        config.replace("[checks]\n", "[checks]\nsourcemap = false\n"),
+        format!("{config}\n[checks]\nsourcemap = false\n"),
     );
     passes(&project, &["check"]);
 }

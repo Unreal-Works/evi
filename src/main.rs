@@ -99,18 +99,6 @@ async fn run(cli: Cli) -> Result<()> {
                 assets::with_uploaded_values(&config, build)
             }
         }
-        Command::Sourcemap {
-            project,
-            output,
-            watch,
-            args,
-        } => commands::sourcemap(&config, project.as_deref(), output.as_deref(), watch, &args),
-        Command::Syncback {
-            input,
-            project,
-            dry_run,
-            args,
-        } => commands::syncback(&config, project.as_deref(), &input, dry_run, &args),
         Command::Run {
             script,
             client,
@@ -262,7 +250,6 @@ fn prepare_modules(command: &Command, config: &EviConfig) -> Result<()> {
             | Command::Run { .. }
             | Command::Test { .. }
             | Command::Build { .. }
-            | Command::Sourcemap { .. }
             | Command::Check { .. }
             | Command::Analyze { .. }
             | Command::Sync { .. }
@@ -273,7 +260,6 @@ fn prepare_modules(command: &Command, config: &EviConfig) -> Result<()> {
         // These start the game, which then loads the files.
         Command::Dev { .. } | Command::Run { .. } | Command::Test { .. } => assets::install(config),
         Command::Build { local: true, .. }
-        | Command::Sourcemap { .. }
         | Command::Check { .. }
         | Command::Analyze { .. }
         | Command::Sync { .. } => assets::refresh(config),

@@ -29,7 +29,7 @@ or [Tombi](https://marketplace.visualstudio.com/items?itemName=tombi-toml.tombi)
 name = "roblox-project"
 rojo_project = "default.project.json"
 
-# Where evi sourcemap writes
+# The sourcemap for analysis when there is no Rojo project to make one from
 sourcemap_path = "sourcemap.json"
 
 # Where evi build writes

@@ -35,15 +35,6 @@ Build a place or model. Takes `-- <ARGS>` for Rojo.
 - `--local`: allow [assets](assets.md#building-a-place-for-players) that only work on
   this computer.
 
-## evi syncback
-
-Write a place or model file into the project's files. It asks first. Takes
-`-- <ARGS>` for Rojo: `--list` names each file, and `-y` skips the question.
-
-- `-i`, `--input <FILE>`: the place or model. Required.
-- `-p`, `--project <FILE>`: the project file.
-- `--dry-run`: change nothing.
-
 ## evi run
 
 Run a Luau script in the game with [Rustudio](rustudio.md):
@@ -93,15 +84,6 @@ Format Luau files. Takes `-- <PATHS>`.
 ## evi lint
 
 Look for likely mistakes. Takes `-- <PATHS>`.
-
-## evi sourcemap
-
-Write `sourcemap.json`, for tools other than evi. Takes `-- <ARGS>` for Rojo.
-
-- `-p`, `--project <FILE>`: the project file.
-- `-o`, `--output <FILE>`: another place for it, instead of `project.sourcemap_path`.
-- `-w`, `--watch`: keep it up to date. It then doesn't have the types of the bundled
-  Jest.
 
 ## evi analyze
 
