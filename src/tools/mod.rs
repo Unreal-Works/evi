@@ -1,4 +1,5 @@
 pub mod luau_lsp;
+pub mod package_types;
 pub mod rojo;
 pub mod selene;
 pub mod stylua;
