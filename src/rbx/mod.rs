@@ -449,10 +449,7 @@ async fn apply(
         done.push(format!("changed {changed}"));
     }
     if !done.is_empty() {
-        println!(
-            "Done: {}. Commit {LOCK_FILE}, so that everyone uses the same IDs.",
-            done.join(", ")
-        );
+        println!("{}.", done.join(", "));
     }
 
     let mut remaining = Vec::new();
