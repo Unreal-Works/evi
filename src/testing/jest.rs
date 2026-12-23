@@ -90,6 +90,10 @@ pub struct RunnerOptions {
     pub test_path_pattern: Option<String>,
     pub update_snapshot: bool,
     pub ci: bool,
+    /// Seconds after which the runner gives up.
+    pub timeout: f32,
+    /// Seconds that a script can go without a yield.
+    pub script_timeout: f32,
 }
 
 /// Make sure the place holds a Jest, and return its `Jest` module.
@@ -233,6 +237,8 @@ pub fn add_support(place: &mut Place, jest: Ref, options: &RunnerOptions) -> Res
         );
     }
 
+    wrap_run_functions(place);
+
     let configs: Vec<Ref> = place
         .files()
         .filter(|(path, _)| !is_dependency(path))
@@ -326,6 +332,35 @@ fn hook_service_lookup(place: &mut Place) -> usize {
         );
     }
     lookups.len()
+}
+
+/// Have Jest go through the runner to run a file, and a test or hook.
+fn wrap_run_functions(place: &mut Place) {
+    let modules: Vec<(Ref, String)> = place
+        .dom
+        .descendants()
+        .filter(|instance| instance.class.as_str() == "ModuleScript")
+        .filter_map(|instance| {
+            let source = place::source(instance);
+            let wrapped = match instance.name.as_str() {
+                "runTest" if source.contains("function runTestInternal(") => format!(
+                    "local runTest = (function() {source}\nend)()\n\
+                     return _G.__EVI_TEST_WRAPPERS.runTest(runTest)\n"
+                ),
+                "utils" if source.contains("exports.callAsyncCircusFn = ") => format!(
+                    "local utils = (function() {source}\nend)()\n\
+                     utils.callAsyncCircusFn = \
+                     _G.__EVI_TEST_WRAPPERS.callAsyncCircusFn(utils.callAsyncCircusFn)\n\
+                     return utils\n"
+                ),
+                _ => return None,
+            };
+            Some((instance.referent(), wrapped))
+        })
+        .collect();
+    for (id, source) in modules {
+        place.set_property(id, "Source", source);
+    }
 }
 
 /// Let Jest color its messages. Its color library only does so in places it

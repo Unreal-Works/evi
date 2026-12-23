@@ -455,9 +455,22 @@ fn runs_that_cannot_finish_say_why() {
         return;
     }
     project.write("evi.toml", "");
+    project.evi(&["test", "--timeout", "3"]).expect(
+        1,
+        &[
+            "did not finish within 3 seconds",
+            "src/shared/Stuck.spec.luau > waits was still running",
+        ],
+    );
+    project.write("src/shared/Stuck.spec.luau", "task.wait(60)\n");
     project
         .evi(&["test", "--timeout", "3"])
-        .expect(1, &["did not finish within 3 seconds"]);
+        .expect(1, &["src/shared/Stuck.spec.luau was still loading"]);
+    // The script limit is longer than the run may take.
+    project.write("src/shared/Stuck.spec.luau", "while true do end\n");
+    project
+        .evi(&["test", "--timeout", "3"])
+        .expect(1, &["without a yield"]);
 }
 
 #[test]
@@ -485,4 +498,122 @@ fn coverage_thresholds_and_unloaded_files_fail_the_run() {
     project
         .evi(&["test", "--no-coverage"])
         .expect(0, &["Tests  2 passed (2)"]);
+}
+
+const SCRIPT_TIMEOUT: &str = "Script timeout: exhausted allowed execution time";
+
+#[test]
+fn a_test_that_never_yields_fails_without_the_rest() {
+    if !has_rustudio() {
+        return;
+    }
+    let project = Project::new(
+        "endless",
+        &[
+            (
+                "src/shared/Endless.spec.luau",
+                &spec(
+                    "describe(\"a loop\", function()\n    \
+                     it(\"never ends\", function()\n        while true do end\n    end)\n    \
+                     it(\"comes after\", function() end)\nend)",
+                ),
+            ),
+            (
+                "src/shared/Quick.spec.luau",
+                &spec("it(\"still runs\", function() end)"),
+            ),
+        ],
+    );
+    let run = project.evi(&["test", "--script-timeout", "2"]);
+    run.expect(
+        1,
+        &[
+            "This ran for 2 seconds without a yield",
+            "FAIL  src/shared/Endless.spec.luau > a loop > never ends",
+            SCRIPT_TIMEOUT,
+            "src/shared/Endless.spec.luau:5",
+            "Test Files  1 failed | 1 passed (2)",
+            "Tests  1 failed | 2 passed (3)",
+        ],
+    );
+    // Only the failed test says it, not the Output as well.
+    assert_eq!(run.text.matches(SCRIPT_TIMEOUT).count(), 1, "{}", run.text);
+}
+
+#[test]
+fn hooks_and_files_that_never_yield_fail_too() {
+    if !has_rustudio() {
+        return;
+    }
+    let project = Project::new(
+        "endless-files",
+        &[
+            (
+                "src/shared/Hook.spec.luau",
+                &spec(
+                    "JestGlobals.beforeAll(function()\n    task.wait()\n    while true do end\nend)\n\
+                     it(\"needs the hook\", function() end)",
+                ),
+            ),
+            ("src/shared/Load.spec.luau", "while true do end\n"),
+            (
+                "src/shared/Slow.spec.luau",
+                &spec(
+                    "it(\"runs into Jest's own limit\", function()\n    task.wait(2)\nend, 500)\n\
+                     it(\"still runs\", function() end)",
+                ),
+            ),
+        ],
+    );
+    project.write("evi.toml", "[test]\nscript_timeout = 2\n");
+    project.evi(&["test"]).expect(
+        1,
+        &[
+            "FAIL  src/shared/Hook.spec.luau > needs the hook",
+            "FAIL  src/shared/Load.spec.luau\nThe file could not run, so none of its tests did.\n\n\
+             Script timeout",
+            "Exceeded timeout of 500 ms for a test",
+            "Tests  2 failed | 1 passed (3)",
+        ],
+    );
+}
+
+#[test]
+fn quick_tests_can_take_long_together() {
+    if !has_rustudio() {
+        return;
+    }
+    // Together they take longer than a script gets.
+    let project = Project::new(
+        "long",
+        &[(
+            "src/shared/Long.spec.luau",
+            &spec(
+                "for part = 1, 4 do\n    it(\"part \" .. part, function()\n        \
+                 local started = os.clock()\n        \
+                 while os.clock() - started < 1.5 do end\n    end)\nend",
+            ),
+        )],
+    );
+    project
+        .evi(&["test", "--script-timeout", "3"])
+        .expect(0, &["Tests  4 passed (4)"]);
+}
+
+#[test]
+fn a_slow_test_gets_longer_than_in_roblox() {
+    if !has_rustudio() {
+        return;
+    }
+    let project = Project::new(
+        "slow",
+        &[(
+            "src/shared/Slow.spec.luau",
+            &spec(
+                "it(\"takes 12 seconds\", function()\n    local started = os.clock()\n    \
+                 while os.clock() - started < 12 do end\nend)",
+            ),
+        )],
+    );
+    project.evi(&["test"]).expect(0, &["Tests  1 passed (1)"]);
 }

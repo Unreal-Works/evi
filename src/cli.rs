@@ -346,6 +346,10 @@ pub enum Command {
         /// Seconds of Play before the run is stopped.
         #[arg(long)]
         timeout: Option<f32>,
+
+        /// Seconds that a test can go without a yield before it is stopped.
+        #[arg(long)]
+        script_timeout: Option<f32>,
     },
 
     /// Format Luau files.
@@ -719,6 +723,7 @@ mod tests {
             ci: false,
             jest: None,
             timeout: None,
+            script_timeout: None,
             ..
         } = test.command
         else {

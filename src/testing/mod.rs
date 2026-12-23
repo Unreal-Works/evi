@@ -17,7 +17,7 @@ use std::io::{self, Write as _};
 use std::path::{Path, PathBuf};
 use std::time::Instant;
 
-use anyhow::{Context, Result, bail};
+use anyhow::{Context, Result, anyhow, bail};
 
 use crate::commands;
 use crate::config::EviConfig;
@@ -30,6 +30,10 @@ use crate::testing::results::{Report, Results};
 use crate::tools::ToolExitError;
 
 const RUNNER: &str = include_str!("runner.luau");
+
+/// Seconds that the runner gets to report a timeout before Rustudio stops the
+/// run, on top of how long a script can keep it waiting.
+const TIMEOUT_GRACE: f32 = 5.0;
 
 pub struct TestArgs {
     pub filters: Vec<String>,
@@ -55,6 +59,11 @@ pub fn run(config: &EviConfig, args: &TestArgs) -> Result<()> {
     if settings.timeout.is_nan() || settings.timeout <= 0.0 {
         bail!("the test timeout must be a positive number of seconds");
     }
+    if settings.script_timeout.is_nan() || settings.script_timeout <= 0.0 {
+        bail!("the script timeout must be a positive number of seconds");
+    }
+    // The runner can't end the run while a script keeps it waiting.
+    let script_timeout = settings.script_timeout.min(settings.timeout);
     // Fail before building when there is nothing to run the tests in.
     rustudio::discover(&config.rustudio)
         .context("evi test runs Jest in Rustudio, which has to be installed")?;
@@ -101,6 +110,8 @@ pub fn run(config: &EviConfig, args: &TestArgs) -> Result<()> {
         },
         update_snapshot: args.update_snapshot,
         ci: args.ci,
+        timeout: settings.timeout,
+        script_timeout,
     };
     jest::add_support(&mut place, jest, &options)?;
     if style::Style::stderr().color {
@@ -117,7 +128,7 @@ pub fn run(config: &EviConfig, args: &TestArgs) -> Result<()> {
             place: place_path,
             script: PathBuf::from("evi test"),
             side: Side::Server,
-            timeout: settings.timeout,
+            timeout: settings.timeout + script_timeout + TIMEOUT_GRACE,
             render: false,
             verbose: args.verbose,
         },
@@ -125,22 +136,27 @@ pub fn run(config: &EviConfig, args: &TestArgs) -> Result<()> {
     )?;
     let rustudio = started.elapsed() - build;
     run.map_output(output::clean_output);
-    output::print_game_output(run.output(args.verbose));
-    let report = match run.outcome {
-        RunOutcome::EndedByScript(value) => serde_json::from_str(&value)
-            .context("a test ended the run early with StudioTestService:EndTest")?,
-        RunOutcome::ScriptFailed(message) => bail!("the test runner failed: {message}"),
-        RunOutcome::TimedOut => bail!(
-            "the tests did not finish within {} seconds of Play. Raise test.timeout or pass --timeout",
-            settings.timeout
-        ),
+    let report = match &run.outcome {
+        RunOutcome::EndedByScript(value) => serde_json::from_str(value)
+            .context("a test ended the run early with StudioTestService:EndTest"),
+        RunOutcome::ScriptFailed(message) => Err(anyhow!("the test runner failed: {message}")),
+        RunOutcome::TimedOut => Err(timed_out(settings.timeout, "")),
         RunOutcome::Passed | RunOutcome::OutputErrors(_) => {
-            bail!("the test runner ended without results")
+            Err(anyhow!("the test runner ended without results"))
         }
     };
+    let has_results = matches!(report, Ok(Report::Results(_)));
+    output::print_game_output(run.output(args.verbose).filter(|(_, text)| {
+        // The results say which test it was.
+        args.verbose || !has_results || !output::is_stopped_test(text)
+    }));
+    let report = report?;
     let results = match report {
         Report::Results(results) => results,
         Report::Error(message) => bail!("Jest could not run: {}", style::strip_ansi(&message)),
+        Report::TimedOut(running) => {
+            return Err(timed_out(settings.timeout, &format!(": {running}")));
+        }
     };
 
     save_snapshots(&results, &place)?;
@@ -186,6 +202,13 @@ pub fn run(config: &EviConfig, args: &TestArgs) -> Result<()> {
         .into());
     }
     Ok(())
+}
+
+fn timed_out(seconds: f32, running: &str) -> anyhow::Error {
+    anyhow!(
+        "the tests did not finish within {seconds} seconds of Play{running}. Raise test.timeout \
+         or pass --timeout"
+    )
 }
 
 /// Build the project into `work_dir`, leaving its normal build output alone.

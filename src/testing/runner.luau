@@ -6,6 +6,7 @@
 -- License. See src/testing/coverage/LICENSE-jest-roblox-cli.
 
 local HttpService = game:GetService("HttpService")
+local RunService = game:GetService("RunService")
 local StudioTestService = game:GetService("StudioTestService")
 
 local support = game:GetService("ServerStorage"):WaitForChild("EviTest")
@@ -72,6 +73,169 @@ end
 _G.__EVI_TEST_SERVICES = {
 	CoreScriptSyncService = CoreScriptSyncService,
 	FileSystemService = FileSystemService,
+}
+
+-- Roblox stops a script that goes too long without a yield, by default 10 seconds.
+game:GetService("ScriptContext"):SetTimeout(options.scriptTimeout)
+
+-- Jest only yields between files, so without a break now and then, that would be the limit for all
+-- tests of a file together.
+local BREAK_INTERVAL = 0.25
+-- Roblox also limits how often deferred threads can defer another one in a row.
+local MAX_DEFERRED = 50
+local lastBreak = os.clock()
+local deferred = 0
+
+local function takeBreak()
+	if os.clock() - lastBreak > BREAK_INTERVAL or deferred >= MAX_DEFERRED then
+		task.wait()
+		lastBreak = os.clock()
+		deferred = 0
+	end
+end
+
+type Job = {
+	-- Waits for the job.
+	waiting: thread,
+	-- Does the job.
+	worker: thread?,
+	-- Runs the test or hook, if the job is one.
+	body: thread?,
+	bodyEnded: boolean?,
+	settled: boolean?,
+	-- Roblox stopped the script.
+	stopped: boolean?,
+	over: boolean?,
+}
+
+-- The file, and within it the test or hook, that Jest is running.
+local jobs: { Job } = {}
+
+local function isDead(thread: thread?): boolean
+	return thread ~= nil and coroutine.status(thread) == "dead"
+end
+
+local function bodyWasStopped(job: Job): boolean
+	return isDead(job.body) and not job.bodyEnded
+end
+
+-- Running over the time limit stops every thread that waits for the script to
+-- return. If that included Jest, nothing would be left to end the run. So `start`
+-- gets a thread of its own here, and Jest waits for it by yielding.
+-- Returns the settled promise from `start`, or nil if the script was stopped.
+local function runApart(start: (job: Job) -> any): any
+	takeBreak()
+	local job: Job = { waiting = coroutine.running() }
+	local promise, problem
+	deferred += 1
+	job.worker = task.defer(function()
+		local ok, result = pcall(start, job)
+		if ok then
+			result:awaitStatus()
+			job.stopped = bodyWasStopped(job)
+			job.settled = true
+			-- The rest of Jest gets its time back when a test has used it up.
+			takeBreak()
+			promise = result
+		else
+			problem = result
+		end
+		if not job.over then
+			task.spawn(job.waiting)
+		end
+	end)
+	table.insert(jobs, job)
+	coroutine.yield()
+	table.remove(jobs)
+	job.over = true
+	if job.stopped then
+		return nil
+	elseif problem ~= nil then
+		error(problem, 0)
+	end
+	return promise
+end
+
+RunService.Heartbeat:Connect(function()
+	local job = jobs[#jobs]
+	if job and (isDead(job.worker) or not job.settled and bodyWasStopped(job)) then
+		job.stopped = true
+		task.spawn(job.waiting)
+	end
+end)
+
+local SCRIPT_TIMEOUT = string.format(
+	"Script timeout: exhausted allowed execution time. This ran for %g seconds without a yield, "
+		.. "such as task.wait(). Raise test.script_timeout or pass --script-timeout",
+	options.scriptTimeout
+)
+
+-- What Jest is busy with, in case the run doesn't finish.
+local running: { file: string?, test: { string }? } = {}
+
+-- The titles of a test, or those around a hook and which one it is.
+local function titlesOf(testOrHook: any): { string }
+	local titles = { testOrHook.name or testOrHook.type }
+	local block = testOrHook.parent
+	while block and block.parent do
+		table.insert(titles, 1, block.name)
+		block = block.parent
+	end
+	return titles
+end
+
+-- Wrapped around the functions with which Jest runs a file, and a test or hook.
+_G.__EVI_TEST_WRAPPERS = {
+	runTest = function(runTest)
+		return function(file: ModuleScript, ...)
+			local args = table.pack(...)
+			local promise = runApart(function()
+				running = { file = filePathOf(file) }
+				return runTest(file, table.unpack(args, 1, args.n))
+			end)
+			return promise or error({ message = SCRIPT_TIMEOUT, stack = "" })
+		end
+	end,
+	callAsyncCircusFn = function(callAsyncCircusFn)
+		return function(testOrHook, ...)
+			local args = table.pack(...)
+			local promise = runApart(function(job)
+				running.test = titlesOf(testOrHook)
+				local fn = testOrHook.fn
+				local function body(...)
+					job.body = coroutine.running()
+					-- A stopped script can't make another call, so this only goes
+					-- on after `pack` when Roblox let the test end by itself.
+					local results = table.pack(pcall(fn, ...))
+					job.bodyEnded = true
+					if not results[1] then
+						error(results[2], 0)
+					end
+					return results[2]
+				end
+				-- Jest passes `done` to functions with more than one parameter.
+				local takesDone = debug.info(fn, "a") > 1
+				local watched = setmetatable({
+					fn = if takesDone
+						then function(context, done)
+							return body(context, done)
+						end
+						else function(context)
+							return body(context)
+						end,
+				}, { __index = testOrHook, __newindex = testOrHook })
+				return callAsyncCircusFn(watched, table.unpack(args, 1, args.n))
+			end)
+			if not promise then
+				-- Points to where the test or hook was defined.
+				local err = testOrHook.asyncError
+				err.message = SCRIPT_TIMEOUT
+				err.stack = string.gsub(err.stack, "^[^\n]*", SCRIPT_TIMEOUT)
+				error(err)
+			end
+			return promise
+		end
+	end,
 }
 
 -- Jest rejects with a chain of promise errors. The innermost one is the cause.
@@ -175,6 +339,10 @@ local function toValidUtf8(value: any): any
 	end
 	return value
 end
+
+task.delay(options.timeout, function()
+	StudioTestService:EndTest(HttpService:JSONEncode(toValidUtf8({ timedOut = running })))
+end)
 
 local ok, result = pcall(run)
 local report = if ok then { results = result } else { error = describe(result) }
