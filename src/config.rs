@@ -53,7 +53,7 @@ pub struct ProjectConfig {
     pub name: String,
     /// The Rojo project file, which says what goes where in the game.
     pub rojo_project: PathBuf,
-    /// Where `evi sourcemap` and `evi lsp` write.
+    /// Where `evi sourcemap` writes.
     pub sourcemap_path: PathBuf,
     /// Where `evi build` writes.
     pub build_output: PathBuf,

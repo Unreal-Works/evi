@@ -20,22 +20,43 @@ pub struct Range {
     pub end: Position,
 }
 
+/// A file as it is in the editor.
+pub struct Document {
+    pub language_id: String,
+    pub version: i64,
+    pub text: String,
+}
+
 #[derive(Default)]
 pub struct DocumentStore {
-    buffers: HashMap<String, String>,
+    documents: HashMap<String, Document>,
 }
 
 impl DocumentStore {
-    pub fn open(&mut self, uri: String, text: String) {
-        self.buffers.insert(uri, text);
+    pub fn open(&mut self, uri: String, document: Document) {
+        self.documents.insert(uri, document);
     }
 
     pub fn close(&mut self, uri: &str) {
-        self.buffers.remove(uri);
+        self.documents.remove(uri);
     }
 
     pub fn get(&self, uri: &str) -> Option<&str> {
-        self.buffers.get(uri).map(String::as_str)
+        self.documents
+            .get(uri)
+            .map(|document| document.text.as_str())
+    }
+
+    pub fn iter(&self) -> impl Iterator<Item = (&str, &Document)> {
+        self.documents
+            .iter()
+            .map(|(uri, document)| (uri.as_str(), document))
+    }
+
+    pub fn set_version(&mut self, uri: &str, version: i64) {
+        if let Some(document) = self.documents.get_mut(uri) {
+            document.version = version;
+        }
     }
 
     pub fn apply_change(
@@ -45,7 +66,7 @@ impl DocumentStore {
         new_text: &str,
         encoding: PositionEncoding,
     ) {
-        let Some(content) = self.buffers.get_mut(uri) else {
+        let Some(Document { text: content, .. }) = self.documents.get_mut(uri) else {
             return;
         };
 
@@ -146,7 +167,12 @@ mod tests {
     fn incremental_edit_and_utf16_position() {
         let mut store = DocumentStore::default();
         let uri = "file:///test.luau".to_string();
-        store.open(uri.clone(), "local s = \"😀\"\nlocal x = 1".to_string());
+        let document = Document {
+            language_id: "luau".to_string(),
+            version: 1,
+            text: "local s = \"😀\"\nlocal x = 1".to_string(),
+        };
+        store.open(uri.clone(), document);
         store.apply_change(
             &uri,
             Some(Range {

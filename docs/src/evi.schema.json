@@ -944,7 +944,7 @@
         },
         "sourcemap_path": {
           "default": "sourcemap.json",
-          "description": "Where `evi sourcemap` and `evi lsp` write.",
+          "description": "Where `evi sourcemap` writes.",
           "type": "string"
         },
         "src_dirs": {
@@ -1295,7 +1295,7 @@
       "additionalProperties": {
         "type": "string"
       },
-      "description": "Require aliases, such as `utils = \"modules/utils\"`. Folders inside `src_dirs` and installed Wally packages are added automatically under their own names.",
+      "description": "Require aliases for Studio and analysis, such as `utils = \"modules/utils\"`. Folders inside `src_dirs` and installed Wally packages are added automatically under their own names.",
       "type": "object"
     },
     "analyze": {

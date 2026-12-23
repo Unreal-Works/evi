@@ -617,3 +617,43 @@ fn a_slow_test_gets_longer_than_in_roblox() {
     );
     project.evi(&["test"]).expect(0, &["Tests  1 passed (1)"]);
 }
+
+#[test]
+fn tests_resolve_folder_and_package_aliases() {
+    if !has_rustudio() {
+        return;
+    }
+    let project = Project::new(
+        "aliases",
+        &[
+            (
+                "src/shared/Math.luau",
+                "return { add = function(a, b) return a + b end }\n",
+            ),
+            (
+                "Packages/Double.lua",
+                "return function(x) return x * 2 end\n",
+            ),
+            (
+                "src/shared/Alias.spec.luau",
+                &spec(
+                    "local Math = require(\"@shared/Math\")\n\
+                     local Double = require(\"@Double\")\n\
+                     it(\"resolves aliases\", function()\n\
+                         expect(Double(Math.add(2, 3))).toBe(10)\n\
+                     end)",
+                ),
+            ),
+        ],
+    );
+    project.write(
+        "default.project.json",
+        r#"{ "name": "test", "tree": { "$className": "DataModel",
+            "ReplicatedStorage": {
+                "Shared": { "$path": "src/shared" },
+                "Packages": { "$path": "Packages" }
+            },
+            "ServerScriptService": { "Server": { "$path": "src/server" } } } }"#,
+    );
+    project.evi(&["test"]).expect(0, &["Tests  1 passed (1)"]);
+}

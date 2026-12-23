@@ -27,7 +27,7 @@ pub struct DiscoveredProject {
     pub name: String,
     pub root_uri: String,
     pub project_file: PathBuf,
-    pub sourcemap_path: PathBuf,
+    /// The project's own sourcemap, relative to its root.
     pub sourcemap_file_name: String,
     /// Normalized FFlag args from the project's `[analyze]` settings.
     pub luau_lsp_flags: Vec<String>,
@@ -103,6 +103,12 @@ pub fn discover_projects(workspace_roots: &[PathBuf]) -> Vec<DiscoveredProject> 
 
     projects.sort_by(|a, b| a.root.cmp(&b.root));
     projects
+}
+
+/// Whether the evi.toml in `dir` has a mistake, so that its settings can't be used.
+pub fn has_broken_settings(dir: &Path) -> bool {
+    fs::read_to_string(dir.join(crate::config::DEFAULT_CONFIG_FILE))
+        .is_ok_and(|raw| toml::from_str::<MinimalEviConfig>(&raw).is_err())
 }
 
 fn should_ignore_dir(dir: &Path) -> bool {
@@ -205,11 +211,6 @@ fn build_project(dir: &Path, project_file: PathBuf, rel_sourcemap: PathBuf) -> D
         .unwrap_or("project")
         .to_string();
     let root_uri = path_to_file_uri(&root);
-    let sourcemap_path = if rel_sourcemap.is_absolute() {
-        rel_sourcemap.clone()
-    } else {
-        root.join(&rel_sourcemap)
-    };
     let sourcemap_file_name = rel_sourcemap.to_string_lossy().replace('\\', "/");
 
     let default_luau = LuauLspConfig::default();
@@ -218,7 +219,6 @@ fn build_project(dir: &Path, project_file: PathBuf, rel_sourcemap: PathBuf) -> D
         name,
         root_uri,
         project_file,
-        sourcemap_path,
         sourcemap_file_name,
         luau_lsp_flags: resolved_fflags(&default_luau),
         luau_lsp_ignore: resolved_ignores(&default_luau.settings),

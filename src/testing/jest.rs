@@ -238,6 +238,7 @@ pub fn add_support(place: &mut Place, jest: Ref, options: &RunnerOptions) -> Res
     }
 
     wrap_run_functions(place);
+    hook_resolve_instance_path(place);
 
     let configs: Vec<Ref> = place
         .files()
@@ -362,6 +363,126 @@ fn wrap_run_functions(place: &mut Place) {
         place.set_property(id, "Source", source);
     }
 }
+
+/// Teach Jest's sandboxed string require resolver to read `.config`
+/// ModuleScripts when `ScriptService:ResolveModulePath` is not available.
+fn hook_resolve_instance_path(place: &mut Place) -> usize {
+    let modules: Vec<(Ref, String)> = place
+        .dom
+        .descendants()
+        .filter(|instance| instance.class.as_str() == "ModuleScript")
+        .filter_map(|instance| {
+            let source = place::source(instance);
+            if !source.contains("function resolveInstancePath(") {
+                return None;
+            }
+            Some((
+                instance.referent(),
+                format!(
+                    "local original = (function()\n{source}\nend)()\n\
+                     {RESOLVE_ALIASES_WRAPPER}"
+                ),
+            ))
+        })
+        .collect();
+    for (id, source) in &modules {
+        place.set_property(*id, "Source", source.clone());
+    }
+    modules.len()
+}
+
+const RESOLVE_ALIASES_WRAPPER: &str = r#"
+local configCache: { [ModuleScript]: { [string]: string } } = {}
+
+local function readAliases(configModule: ModuleScript): { [string]: string }
+	local cached = configCache[configModule]
+	if cached then
+		return cached
+	end
+	local aliases: { [string]: string } = {}
+	-- Roblox forbids requiring `.config` ModuleScripts directly, so evaluate
+	-- the module source with loadstring (already enabled for Jest).
+	local ok, data = false, nil
+	local load = loadstring
+	if load then
+		local compiled, fn = pcall(load, configModule.Source)
+		if compiled and type(fn) == "function" then
+			ok, data = pcall(fn)
+		end
+	end
+	if ok and type(data) == "table" and type(data.luau) == "table" and type(data.luau.aliases) == "table" then
+		for key, value in data.luau.aliases do
+			if type(key) == "string" and type(value) == "string" then
+				aliases[string.lower(key)] = value
+			end
+		end
+	end
+	configCache[configModule] = aliases
+	return aliases
+end
+
+local function resolveWithAliases(
+	relativeTo: Instance,
+	instancePath: string,
+	visited: { [string]: boolean }?
+): Instance?
+	local normalized = string.gsub(instancePath, "\\", "/")
+	if string.sub(normalized, 1, 1) ~= "@" then
+		return original(relativeTo, instancePath)
+	end
+
+	local slash = string.find(normalized, "/", 2, true)
+	local aliasName = if slash then string.sub(normalized, 2, slash - 1) else string.sub(normalized, 2)
+	local remainder = if slash then string.sub(normalized, slash + 1) else ""
+	local aliasLower = string.lower(aliasName)
+
+	if aliasLower == "game" or aliasLower == "self" or aliasLower == "std" or aliasLower == "rbx" then
+		return original(relativeTo, instancePath)
+	end
+
+	local container: Instance? = relativeTo.Parent
+	while container do
+		local cfg = container:FindFirstChild(".config")
+		if cfg and cfg:IsA("ModuleScript") then
+			local aliases = readAliases(cfg)
+			local target = aliases[aliasLower]
+			if target then
+				local seen = visited or {}
+				if seen[aliasLower] then
+					error(`cyclic require alias "@{aliasName}"`)
+				end
+				seen[aliasLower] = true
+
+				local targetNorm = string.gsub(target, "\\", "/")
+				local base: Instance?
+				if string.sub(targetNorm, 1, 1) == "@" then
+					base = resolveWithAliases(cfg, targetNorm, seen)
+				elseif targetNorm == "." or targetNorm == "./" then
+					base = container
+				else
+					base = original(cfg, targetNorm)
+				end
+
+				seen[aliasLower] = nil
+				if not base then
+					return nil
+				end
+				if remainder == "" then
+					return base
+				end
+				return original(base, "@self/" .. remainder)
+			end
+		end
+		container = container.Parent
+	end
+
+	return original(relativeTo, instancePath)
+end
+
+return function(relativeTo: Instance, instancePath: string): Instance?
+	return resolveWithAliases(relativeTo, instancePath, nil)
+end
+"#;
 
 /// Let Jest color its messages. Its color library only does so in places it
 /// knows to have a terminal, and Rustudio isn't one of them.
@@ -705,5 +826,13 @@ mod tests {
             .unwrap_err()
             .to_string();
         assert!(err.contains("already has"), "{err}");
+    }
+
+    #[test]
+    fn hooks_resolve_instance_path_in_bundled_jest() {
+        let mut place = place(Vec::new());
+        let default = default_path();
+        install(&mut place, &Choice::Bundled, &default).expect("install bundled jest");
+        assert_eq!(hook_resolve_instance_path(&mut place), 1);
     }
 }

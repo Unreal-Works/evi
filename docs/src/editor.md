@@ -5,8 +5,9 @@ added:
 
 - Lint messages from selene while you type.
 - Formatting with StyLua.
-- A sourcemap that stays up to date without Rojo.
+- A sourcemap of its own that stays up to date, without Rojo or a `sourcemap.json`.
 - The settings from `evi.toml`, so the editor and `evi check` agree.
+- No need to reload it when you change settings, add packages, or switch branches.
 
 ## VS Code
 

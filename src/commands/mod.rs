@@ -748,7 +748,7 @@ impl AnalysisSourcemap {
 }
 
 /// Pick the sourcemap for an analysis. The project's own `sourcemap.json` may be
-/// out of date and belongs to the editor, so it is neither read nor written as
+/// out of date and belongs to other tools, so it is neither read nor written as
 /// long as evi can make another.
 fn analysis_sourcemap(
     config: &EviConfig,
@@ -899,7 +899,7 @@ pub fn plugin(config: &EviConfig, args: &[String]) -> Result<()> {
     tools::rojo::plugin(&config.tools.rojo, args)
 }
 
-pub fn lsp(config: &EviConfig, args: &[String]) -> Result<()> {
+pub fn lsp(config: &EviConfig, config_path: Option<&Path>, args: &[String]) -> Result<()> {
     if !config.tools.luau_lsp.enabled {
         anyhow::bail!("tool 'luau-lsp' is disabled in evi.toml");
     }
@@ -925,7 +925,7 @@ pub fn lsp(config: &EviConfig, args: &[String]) -> Result<()> {
         return tools::luau_lsp::run_raw(&config.luau_lsp(), &full_args);
     }
 
-    crate::lsp::run_proxy(config, args)
+    crate::lsp::run_proxy(config, config_path, args)
 }
 
 pub async fn tool(config: &EviConfig, name: ToolName, args: &[String]) -> Result<()> {

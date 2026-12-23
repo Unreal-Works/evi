@@ -247,7 +247,7 @@ async fn run(cli: Cli) -> Result<()> {
             Ok(())
         }
         Command::Plugin { args } => commands::plugin(&config, &args),
-        Command::Lsp { args } => commands::lsp(&config, &args),
+        Command::Lsp { args } => commands::lsp(&config, cli.config.as_deref(), &args),
         Command::Rustudio { args } => commands::rustudio(&config, &args),
         Command::Tool { name, args } => commands::tool(&config, name, &args).await,
     }
