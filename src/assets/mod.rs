@@ -25,7 +25,7 @@ use anyhow::{Context, Result, bail};
 use crate::config::{AssetInput, AssetsConfig, EviConfig};
 use crate::lock::{LOCK_FILE, Lock};
 use crate::studio;
-use crate::tools::stylua::StyluaRunner;
+use crate::tools::stylua;
 use codegen::Module;
 use content::LocalCopy;
 use scan::{AssetFile, Source};
@@ -293,9 +293,8 @@ fn in_parallel<T: Sync, R: Send>(items: &[T], work: impl Fn(&T) -> R + Sync) -> 
 pub fn write_module(config: &EviConfig, output: &Path, luau: String) -> Result<()> {
     let mut luau = luau;
     if config.tools.stylua.enabled {
-        match StyluaRunner::default().format_text(output, &luau, None) {
-            Ok(Some(formatted)) => luau = formatted,
-            Ok(None) => {}
+        match stylua::format_generated(&config.fmt, &luau) {
+            Ok(formatted) => luau = formatted,
             Err(err) => tracing::debug!("{err:#}"),
         }
     }

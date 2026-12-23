@@ -18,7 +18,9 @@ use crate::lsp::discovery::{
 use crate::lsp::document::{
     DocumentStore, PositionEncoding, Range, byte_offset_to_position, position_to_byte_offset,
 };
-use crate::tools::luau_lsp::{fflag_pair, materialize_roblox_definitions, resolved_fflags};
+use crate::tools::luau_lsp::{
+    fflag_pair, has_flag, materialize_roblox_definitions, resolved_base_luaurc, resolved_fflags,
+};
 use crate::tools::selene::{SeleneRunner, Severity};
 use crate::tools::stylua::{StyluaRange, StyluaRunner};
 
@@ -71,7 +73,7 @@ impl ProxyState {
             selene_diags: HashMap::new(),
             rojo_enabled: config.tools.rojo.enabled,
             exe_path,
-            config_flags: resolved_fflags(&config.tools.luau_lsp),
+            config_flags: resolved_fflags(&config.luau_lsp()),
         }
     }
 
@@ -499,6 +501,11 @@ pub fn run_proxy(config: &EviConfig, args: &[String]) -> Result<()> {
             child_args.push(format!("--definitions={}", defs_path.display()));
         }
     }
+    if !has_flag(args, "--base-luaurc") {
+        if let Some(luaurc) = workspace_luaurc(config)? {
+            child_args.push(format!("--base-luaurc={}", luaurc.display()));
+        }
+    }
     child_args.extend_from_slice(args);
 
     let mut child = Command::new(&exe_path)
@@ -530,6 +537,36 @@ pub fn run_proxy(config: &EviConfig, args: &[String]) -> Result<()> {
     drop(to_server);
     let _ = wait_child(&mut child);
     result
+}
+
+/// The `.luaurc` that the language server starts from. It takes only one, so when
+/// the working directory has several projects, the first one decides. A `.luaurc`
+/// file in a project still goes on top.
+fn workspace_luaurc(config: &EviConfig) -> Result<Option<PathBuf>> {
+    let cwd = std::env::current_dir().context("failed to get the working directory")?;
+    let projects = discover_projects(std::slice::from_ref(&cwd));
+    let include_cwd =
+        projects.is_empty() || Path::new(crate::config::DEFAULT_CONFIG_FILE).is_file();
+    let luau_lsp = config.luau_lsp();
+    let mut sources = include_cwd
+        .then_some((cwd.as_path(), &luau_lsp))
+        .into_iter()
+        .chain(projects.iter().map(|p| (p.root.as_path(), &p.luau_lsp)));
+
+    let Some((root, first)) = sources.next() else {
+        return Ok(None);
+    };
+    let luaurc = resolved_base_luaurc(&first.settings, root)?;
+    for (other_root, other) in sources {
+        if resolved_base_luaurc(&other.settings, other_root)? != luaurc {
+            tracing::warn!(
+                used = %root.display(),
+                ignored = %other_root.display(),
+                "projects have different Luau settings in evi.toml, but the language server can only use one; a .luaurc file in the project still works"
+            );
+        }
+    }
+    Ok(luaurc)
 }
 
 fn event_loop(

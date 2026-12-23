@@ -230,10 +230,7 @@ fn answer(mut stream: TcpStream, archives: &BTreeMap<String, Vec<u8>>) -> Option
 
 #[track_caller]
 fn analyzes(project: &Project, solver: &str) {
-    project.write(
-        "evi.toml",
-        format!("[tools.luau_lsp]\nsolver = \"{solver}\"\n"),
-    );
+    project.write("evi.toml", format!("[analyze]\nsolver = \"{solver}\"\n"));
     project.succeed(&["analyze"]);
 }
 

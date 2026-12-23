@@ -1,12 +1,15 @@
+use std::collections::BTreeMap;
 use std::ffi::CString;
 use std::fs;
+use std::hash::{DefaultHasher, Hash, Hasher};
 use std::os::raw::{c_char, c_int};
 use std::path::{Path, PathBuf};
 use std::sync::Mutex;
 
 use anyhow::{Context, Result};
+use serde_json::json;
 
-use crate::config::LuauLspConfig;
+use crate::config::{AnalyzeConfig, LuauLspConfig};
 use crate::diagnostics::{self, Diagnostic, FileId, Label, Reporter, Severity, Summary};
 use crate::tools::ToolExitError;
 
@@ -429,7 +432,7 @@ pub fn fflag_pair(arg: &str) -> Option<(&str, &str)> {
 pub fn resolved_fflags(config: &LuauLspConfig) -> Vec<String> {
     let mut flags: Vec<(String, String)> = vec![(
         "LuauSolverV2".to_string(),
-        config.solver.as_flag_value().to_string(),
+        config.settings.solver.as_flag_value().to_string(),
     )];
     let mut no_flags_enabled = false;
 
@@ -441,7 +444,7 @@ pub fn resolved_fflags(config: &LuauLspConfig) -> Vec<String> {
         }
     };
 
-    for (key, value) in &config.fflags {
+    for (key, value) in &config.settings.fflags {
         let key = key.trim();
         if !key.is_empty() {
             set_flag(key, value.as_flag_string());
@@ -468,7 +471,7 @@ pub fn resolved_fflags(config: &LuauLspConfig) -> Vec<String> {
 
 /// Resolve the effective ignore globs, combining default Wally package ignores
 /// with any user-configured globs.
-pub fn resolved_ignores(config: &LuauLspConfig) -> Vec<String> {
+pub fn resolved_ignores(config: &AnalyzeConfig) -> Vec<String> {
     let mut globs: Vec<String> = DEFAULT_IGNORE_GLOBS
         .iter()
         .map(|g| (*g).to_string())
@@ -481,29 +484,66 @@ pub fn resolved_ignores(config: &LuauLspConfig) -> Vec<String> {
     globs
 }
 
-/// Resolve the base `.luaurc` path, auto-detecting `.luaurc` in `project_root`
-/// when `base_luaurc` is not explicitly configured. An empty `base_luaurc`
-/// disables auto-detection.
-pub fn resolved_base_luaurc(config: &LuauLspConfig, project_root: &Path) -> Option<PathBuf> {
+/// The `.luaurc` that the settings in evi.toml stand for. Paths of aliases are
+/// made absolute, because the file isn't in the project.
+fn luaurc_contents(config: &AnalyzeConfig, project_root: &Path) -> Result<String> {
+    let mut luaurc = json!({ "languageMode": config.language_mode });
+    if !config.lint.is_empty() {
+        luaurc["lint"] = json!(config.lint);
+    }
+    if config.lint_errors {
+        luaurc["lintErrors"] = json!(true);
+    }
+    if !config.globals.is_empty() {
+        luaurc["globals"] = json!(config.globals);
+    }
+    if !config.aliases.is_empty() {
+        let root = std::path::absolute(project_root)
+            .with_context(|| format!("failed to find {}", project_root.display()))?;
+        let aliases: BTreeMap<_, _> = config
+            .aliases
+            .iter()
+            .map(|(name, value)| {
+                // One alias can stand for another, and `~` for the home folder.
+                let value = if value.starts_with(['@', '~']) {
+                    value.clone()
+                } else {
+                    let path: PathBuf = root.join(value).components().collect();
+                    path.display().to_string().replace('\\', "/")
+                };
+                (name, value)
+            })
+            .collect();
+        luaurc["aliases"] = json!(aliases);
+    }
+    Ok(luaurc.to_string())
+}
+
+/// The `.luaurc` that the ones in the project go on top of: `base_luaurc`, or a
+/// temporary file with the settings from evi.toml. Equal settings share a file.
+pub fn resolved_base_luaurc(
+    config: &AnalyzeConfig,
+    project_root: &Path,
+) -> Result<Option<PathBuf>> {
     if let Some(configured) = &config.base_luaurc {
-        if configured.as_os_str().is_empty() {
-            return None;
-        }
-        return Some(
-            if configured.is_absolute() || project_root == Path::new(".") {
-                configured.clone()
-            } else {
-                project_root.join(configured)
-            },
-        );
+        return Ok((!configured.as_os_str().is_empty()).then(|| project_root.join(configured)));
     }
 
-    let candidate = if project_root == Path::new(".") {
-        PathBuf::from(".luaurc")
-    } else {
-        project_root.join(".luaurc")
-    };
-    candidate.is_file().then_some(candidate)
+    let contents = luaurc_contents(config, project_root)?;
+    let mut hasher = DefaultHasher::new();
+    contents.hash(&mut hasher);
+    let dir = std::env::temp_dir().join("evi-luaurc");
+    let path = dir.join(format!("{:016x}.luaurc", hasher.finish()));
+    if fs::read_to_string(&path).is_ok_and(|current| current == contents) {
+        return Ok(Some(path));
+    }
+    // Another evi may be reading the file, so it has to be complete at once.
+    fs::create_dir_all(&dir).with_context(|| format!("failed to create {}", dir.display()))?;
+    let partial = path.with_extension(format!("{}.tmp", std::process::id()));
+    fs::write(&partial, contents)
+        .and_then(|()| fs::rename(&partial, &path))
+        .with_context(|| format!("failed to write {}", path.display()))?;
+    Ok(Some(path))
 }
 
 pub fn has_flag(args: &[String], name: &str) -> bool {
@@ -577,16 +617,15 @@ fn run_cli(entry: &LuauLspConfig, extra_args: &[String]) -> Result<()> {
         if matches!(first.as_str(), "analyze" | "lsp" | "require-graph") {
             raw_args.push(CString::new(first.as_str())?);
             // Configured args are usually written for `analyze` (e.g. --ignore),
-            // which the `lsp` subcommand rejects; only FFlags and base-luaurc carry over.
+            // which the `lsp` subcommand rejects; only FFlags carry over.
             let mut configured = resolved_fflags(entry);
-            if first == "lsp" {
-                if !has_flag(rest, "--base-luaurc") {
-                    if let Some(luaurc) = resolved_base_luaurc(entry, Path::new(".")) {
-                        configured.push(format!("--base-luaurc={}", luaurc.display()));
-                    }
-                }
-            } else {
+            if first != "lsp" {
                 configured.extend(non_fflag_args(&entry.tool.args));
+            }
+            if !has_flag(&configured, "--base-luaurc") && !has_flag(rest, "--base-luaurc") {
+                if let Some(luaurc) = resolved_base_luaurc(&entry.settings, Path::new("."))? {
+                    configured.push(format!("--base-luaurc={}", luaurc.display()));
+                }
             }
             // argparse rejects a repeated `--no-flags-enabled` (the editor client
             // passes it too), so keep only the first occurrence.
@@ -640,17 +679,9 @@ pub fn analyze_with_summaries(
         args.push(format!("--definitions={}", defs_path.display()));
     }
 
-    let has_base_luaurc =
-        has_flag(&entry.tool.args, "--base-luaurc") || has_flag(extra_args, "--base-luaurc");
-    if !has_base_luaurc {
-        if let Some(luaurc) = resolved_base_luaurc(entry, Path::new(".")) {
-            args.push(format!("--base-luaurc={}", luaurc.display()));
-        }
-    }
-
     let mut existing_ignores = explicit_ignore_globs(&entry.tool.args);
     existing_ignores.extend(explicit_ignore_globs(extra_args));
-    for glob in resolved_ignores(entry) {
+    for glob in resolved_ignores(&entry.settings) {
         if !existing_ignores.contains(&glob) {
             args.push(format!("--ignore={glob}"));
         }
@@ -734,17 +765,18 @@ mod tests {
             strings(&["--flag:LuauSolverV2=true"])
         );
 
-        config.solver = crate::config::LuauSolver::Old;
+        config.settings.solver = crate::config::LuauSolver::Old;
         assert_eq!(
             resolved_fflags(&config),
             strings(&["--flag:LuauSolverV2=false"])
         );
 
-        config.fflags.insert(
+        config.settings.fflags.insert(
             "LuauSolverV2".to_string(),
             crate::config::FflagValue::Bool(true),
         );
         config
+            .settings
             .fflags
             .insert("LuauExtra".to_string(), crate::config::FflagValue::Int(3));
         assert_eq!(
@@ -765,7 +797,7 @@ mod tests {
 
     #[test]
     fn resolves_default_and_custom_ignores() {
-        let mut config = LuauLspConfig::default();
+        let mut config = AnalyzeConfig::default();
         assert_eq!(
             resolved_ignores(&config),
             strings(&[
@@ -788,22 +820,51 @@ mod tests {
     }
 
     #[test]
-    fn resolves_base_luaurc_defaults_and_opt_out() {
-        let demo_dir = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("examples/demo");
-        let mut config = LuauLspConfig::default();
+    fn base_luaurc_holds_the_settings() {
+        let root = std::env::temp_dir().join("evi-luaurc-project");
+        let mut config = AnalyzeConfig::default();
+        let path = resolved_base_luaurc(&config, &root).unwrap().unwrap();
         assert_eq!(
-            resolved_base_luaurc(&config, &demo_dir),
-            Some(demo_dir.join(".luaurc"))
+            fs::read_to_string(&path).unwrap(),
+            "{\"languageMode\":\"strict\"}"
+        );
+        assert_eq!(
+            resolved_base_luaurc(&config, Path::new("elsewhere")).unwrap(),
+            Some(path)
         );
 
-        config.base_luaurc = Some(PathBuf::from(""));
-        assert_eq!(resolved_base_luaurc(&config, &demo_dir), None);
-
-        config.base_luaurc = Some(PathBuf::from("custom.luaurc"));
+        config = toml::from_str(
+            "language_mode = \"nonstrict\"\nlint = { LocalUnused = false }\nlint_errors = true\n\
+             globals = [\"shared2\"]\n\
+             aliases = { lib = \"./src/lib\", game = \"@other\" }\n",
+        )
+        .unwrap();
+        let luaurc: serde_json::Value =
+            serde_json::from_str(&luaurc_contents(&config, &root).unwrap()).unwrap();
+        let lib = root.join("src/lib").display().to_string();
         assert_eq!(
-            resolved_base_luaurc(&config, &demo_dir),
-            Some(demo_dir.join("custom.luaurc"))
+            luaurc,
+            json!({
+                "languageMode": "nonstrict",
+                "lint": { "LocalUnused": false },
+                "lintErrors": true,
+                "globals": ["shared2"],
+                "aliases": { "lib": lib.replace('\\', "/"), "game": "@other" },
+            })
         );
+    }
+
+    #[test]
+    fn base_luaurc_can_be_a_file_or_nothing() {
+        let resolve = |file: &str| {
+            let config = AnalyzeConfig {
+                base_luaurc: Some(PathBuf::from(file)),
+                ..Default::default()
+            };
+            resolved_base_luaurc(&config, Path::new("game")).unwrap()
+        };
+        assert_eq!(resolve(""), None);
+        assert_eq!(resolve("custom.luaurc"), Some("game/custom.luaurc".into()));
     }
 
     #[test]

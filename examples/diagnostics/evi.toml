@@ -2,3 +2,6 @@
 
 [project]
 name = "diagnostics-showcase"
+
+[fmt]
+indent_type = "Spaces"

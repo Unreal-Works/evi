@@ -6,7 +6,7 @@ added:
 - Lint messages from selene while you type.
 - Formatting with StyLua.
 - A sourcemap that stays up to date without Rojo.
-- The type checker flags from `evi.toml`, so the editor and `evi check` agree.
+- The settings from `evi.toml`, so the editor and `evi check` agree.
 
 ## VS Code
 
@@ -39,6 +39,9 @@ sourcemap:
   "luau-lsp.sourcemap.useVSCodeWatcher": true
 }
 ```
+
+That server and other extensions don't read `evi.toml`. Give them a `.luaurc`,
+`stylua.toml` or `selene.toml` if you change what those hold.
 
 ## Other editors
 

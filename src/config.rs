@@ -16,6 +16,11 @@ pub struct EviConfig {
     pub studio: StudioConfig,
     pub bridge: BridgeConfig,
     pub checks: ChecksConfig,
+    /// What would otherwise be in stylua.toml, under the same names.
+    pub fmt: toml::Table,
+    /// What would otherwise be in selene.toml, under the same names.
+    pub lint: toml::Table,
+    pub analyze: AnalyzeConfig,
     pub tools: ToolsConfig,
     pub rustudio: RustudioConfig,
     pub test: TestConfig,
@@ -577,8 +582,36 @@ pub struct ToolsConfig {
     pub rojo: ToolEntry,
     pub selene: ToolEntry,
     pub wally: ToolEntry,
-    pub luau_lsp: LuauLspConfig,
+    pub luau_lsp: ToolEntry,
     pub stylua: ToolEntry,
+}
+
+/// The sections that stand in for stylua.toml and selene.toml, for reading an
+/// evi.toml without minding mistakes elsewhere in it.
+#[derive(Default, Deserialize)]
+#[serde(default)]
+pub struct StyleSections {
+    pub fmt: toml::Table,
+    pub lint: toml::Table,
+}
+
+impl StyleSections {
+    pub fn read(path: &Path) -> Result<Self> {
+        let raw = fs::read_to_string(path)
+            .with_context(|| format!("failed to read config file {}", path.display()))?;
+        toml::from_str(&raw)
+            .with_context(|| format!("failed to parse config file {}", path.display()))
+    }
+}
+
+/// How strict Luau is with files that don't say so themselves.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum LanguageMode {
+    #[default]
+    Strict,
+    Nonstrict,
+    Nocheck,
 }
 
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -616,19 +649,37 @@ impl FflagValue {
     }
 }
 
+/// Settings for types, in `evi analyze` and the editor.
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
-#[serde(default)]
-pub struct LuauLspConfig {
-    #[serde(flatten)]
-    pub tool: ToolEntry,
+#[serde(default, deny_unknown_fields)]
+pub struct AnalyzeConfig {
     pub solver: LuauSolver,
     pub ignore: Vec<String>,
-    pub base_luaurc: Option<PathBuf>,
     pub fflags: BTreeMap<String, FflagValue>,
+    pub language_mode: LanguageMode,
+    /// Luau's own lints by name, with `*` for all of them.
+    pub lint: BTreeMap<String, bool>,
+    pub lint_errors: bool,
+    /// Names that count as defined everywhere.
+    pub globals: Vec<String>,
+    /// What `@name` stands for in a require.
+    pub aliases: BTreeMap<String, String>,
+    /// A `.luaurc` file to use instead of the settings above, from
+    /// `language_mode` on. Empty for neither.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub base_luaurc: Option<PathBuf>,
 }
 
+/// Everything that luau-lsp needs to know.
+#[derive(Debug, Clone, Default)]
+pub struct LuauLspConfig {
+    pub tool: ToolEntry,
+    pub settings: AnalyzeConfig,
+}
+
+/// How to run a tool. What it does is up to the section of its command.
 #[derive(Debug, Clone, Serialize, Deserialize)]
-#[serde(default)]
+#[serde(default, deny_unknown_fields)]
 pub struct ToolEntry {
     pub enabled: bool,
     pub bin: Option<PathBuf>,
@@ -646,6 +697,13 @@ impl Default for ToolEntry {
 }
 
 impl EviConfig {
+    pub fn luau_lsp(&self) -> LuauLspConfig {
+        LuauLspConfig {
+            tool: self.tools.luau_lsp.clone(),
+            settings: self.analyze.clone(),
+        }
+    }
+
     /// Load configuration from an explicit path or ./evi.toml if it exists.
     pub fn load(explicit_path: Option<&Path>) -> Result<(Self, Option<PathBuf>)> {
         let candidate = match explicit_path {
@@ -667,6 +725,10 @@ impl EviConfig {
         let raw = fs::read_to_string(&path)
             .with_context(|| format!("failed to read config file {}", path.display()))?;
         let parsed: Self = toml::from_str(&raw)
+            .with_context(|| format!("failed to parse config file {}", path.display()))?;
+        // These go to the tools as they are, so only the tools know what is valid.
+        crate::tools::stylua::parse_settings(&parsed.fmt)
+            .and_then(|_| crate::tools::selene::parse_settings(&parsed.lint))
             .with_context(|| format!("failed to parse config file {}", path.display()))?;
         Ok((parsed, Some(path)))
     }
@@ -874,17 +936,19 @@ mod tests {
     }
 
     #[test]
-    fn luau_lsp_defaults_and_typed_options() {
+    fn analyze_defaults_and_typed_options() {
         let parsed: EviConfig = toml::from_str("[project]\nname = \"demo\"\n").expect("parse");
-        assert!(parsed.tools.luau_lsp.tool.enabled);
-        assert_eq!(parsed.tools.luau_lsp.solver, LuauSolver::New);
-        assert!(parsed.tools.luau_lsp.ignore.is_empty());
-        assert!(parsed.tools.luau_lsp.base_luaurc.is_none());
-        assert!(parsed.tools.luau_lsp.fflags.is_empty());
+        assert!(parsed.tools.luau_lsp.enabled);
+        let settings = parsed.analyze;
+        assert_eq!(settings.solver, LuauSolver::New);
+        assert!(settings.ignore.is_empty());
+        assert!(settings.base_luaurc.is_none());
+        assert!(settings.fflags.is_empty());
+        assert_eq!(settings.language_mode, LanguageMode::Strict);
 
         let parsed: EviConfig = toml::from_str(
             r#"
-[tools.luau_lsp]
+[analyze]
 solver = "old"
 ignore = ["**/Generated/**"]
 base_luaurc = "custom.luaurc"
@@ -892,16 +956,28 @@ fflags = { LuauFlagA = true, LuauFlagB = 42, LuauFlagC = "custom" }
 "#,
         )
         .expect("parse");
-        let luau = &parsed.tools.luau_lsp;
-        assert!(luau.tool.enabled);
-        assert_eq!(luau.solver, LuauSolver::Old);
-        assert_eq!(luau.ignore, vec!["**/Generated/**"]);
+        let settings = parsed.analyze;
+        assert_eq!(settings.solver, LuauSolver::Old);
+        assert_eq!(settings.ignore, ["**/Generated/**"]);
         assert_eq!(
-            luau.base_luaurc.as_deref(),
+            settings.base_luaurc.as_deref(),
             Some(Path::new("custom.luaurc"))
         );
-        assert_eq!(luau.fflags["LuauFlagA"].as_flag_string(), "true");
-        assert_eq!(luau.fflags["LuauFlagB"].as_flag_string(), "42");
-        assert_eq!(luau.fflags["LuauFlagC"].as_flag_string(), "custom");
+        assert_eq!(settings.fflags["LuauFlagA"].as_flag_string(), "true");
+        assert_eq!(settings.fflags["LuauFlagB"].as_flag_string(), "42");
+        assert_eq!(settings.fflags["LuauFlagC"].as_flag_string(), "custom");
+    }
+
+    /// `solver` was in there once. Leaving it out silently would change results.
+    #[test]
+    fn tools_reject_settings_of_their_commands() {
+        for (tool, setting) in [
+            ("luau_lsp", "solver = \"old\""),
+            ("stylua", "column_width = 80"),
+        ] {
+            let err = toml::from_str::<EviConfig>(&format!("[tools.{tool}]\n{setting}\n"))
+                .expect_err("unknown setting");
+            assert!(err.to_string().contains("unknown field"), "{err}");
+        }
     }
 }

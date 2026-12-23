@@ -27,6 +27,15 @@ fmt = true
 lint = true
 analyze = true
 
+[fmt]
+sort_requires = { enabled = true }
+
+[lint.rules]
+incorrect_standard_library_use = "allow"
+shadowing = "allow"
+mixed_table = "allow"
+undefined_variable = "allow"
+
 [tools.rojo]
 enabled = true
 args = []

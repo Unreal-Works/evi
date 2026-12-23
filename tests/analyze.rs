@@ -226,10 +226,7 @@ fn both_type_solvers_understand_the_bundled_jest() {
     for solver in ["old", "new"] {
         project.write(
             "evi.toml",
-            config.replace(
-                "[tools.luau_lsp]\n",
-                &format!("[tools.luau_lsp]\nsolver = \"{solver}\"\n"),
-            ),
+            format!("{config}\n[analyze]\nsolver = \"{solver}\"\n"),
         );
         project.write("src/shared/Count.spec.luau", USES_JEST);
         passes(&project, &["analyze"]);

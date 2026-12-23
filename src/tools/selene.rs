@@ -11,10 +11,13 @@ use selene_lib::standard_library::StandardLibrary;
 use selene_lib::{Checker, CheckerConfig};
 use walkdir::WalkDir;
 
-use crate::config::ToolEntry;
+use crate::config::{StyleSections, ToolEntry};
 use crate::diagnostics::{
     self, Diagnostic, FileId, Label, Reporter, Severity as DiagnosticSeverity, Summary,
 };
+use crate::tools;
+
+const CONFIG_FILES: &[&str] = &["selene.toml"];
 
 const EMBEDDED_LUA51_STD: &str = r#"
 lua_versions: [lua51]
@@ -157,6 +160,7 @@ globals:
 
 pub fn lint_with_summaries(
     entry: &ToolEntry,
+    settings: &toml::Table,
     src_dirs: &[PathBuf],
     extra_args: &[String],
     label: &'static str,
@@ -183,7 +187,10 @@ pub fn lint_with_summaries(
         paths.extend(src_dirs.iter().cloned());
     }
 
-    let (config, config_dir) = load_config_with_dir(config_path.as_deref())?;
+    if config_path.is_none() {
+        tools::warn_about_unused_settings("lint", settings, CONFIG_FILES);
+    }
+    let (config, config_dir) = load_config(settings, config_path.as_deref())?;
     let exclude = build_exclude_set(&config.exclude)?;
     let std_lib = load_standard_library(config.std.as_deref(), &config_dir)?;
     let checker = Checker::new(config, std_lib)
@@ -268,8 +275,8 @@ fn to_diagnostic(
         .with_notes(diagnostic.notes)
 }
 
-pub fn run_raw(entry: &ToolEntry, extra_args: &[String]) -> Result<()> {
-    lint_with_summaries(entry, &[], extra_args, "selene", None)
+pub fn run_raw(entry: &ToolEntry, settings: &toml::Table, extra_args: &[String]) -> Result<()> {
+    lint_with_summaries(entry, settings, &[], extra_args, "selene", None)
 }
 
 #[derive(Debug, Clone)]
@@ -289,8 +296,8 @@ struct CachedChecker {
     checker: Checker<toml::Value>,
 }
 
-/// Reusable selene runner that resolves the nearest selene.toml for each file
-/// and caches compiled checkers with mtime-based reloading.
+/// Reusable selene runner that resolves the nearest selene.toml or evi.toml
+/// for each file and caches compiled checkers with mtime-based reloading.
 #[derive(Default)]
 pub struct SeleneRunner {
     cache: HashMap<Option<PathBuf>, CachedChecker>,
@@ -298,7 +305,7 @@ pub struct SeleneRunner {
 
 impl SeleneRunner {
     pub fn lint_text(&mut self, file_path: &Path, source: &str) -> Result<Vec<SeleneDiagnostic>> {
-        let config_path = find_config_for_file(file_path);
+        let config_path = tools::closest_settings(file_path, CONFIG_FILES);
         let mtime = config_path
             .as_deref()
             .and_then(|p| fs::metadata(p).ok())
@@ -310,7 +317,10 @@ impl SeleneRunner {
         };
 
         if needs_reload {
-            let (config, config_dir) = load_config_from_option(config_path.as_deref())?;
+            let (config, config_dir) = match &config_path {
+                Some(path) => parse_config_file(path)?,
+                None => (parse_settings(&toml::Table::new())?, working_dir()),
+            };
             let exclude = build_exclude_set(&config.exclude)?;
             let std_lib = load_standard_library(config.std.as_deref(), &config_dir)?;
             let checker = Checker::new(config, std_lib)
@@ -364,43 +374,40 @@ impl SeleneRunner {
     }
 }
 
-/// Walk upward from a file's parent directory to find the nearest selene.toml.
-pub fn find_config_for_file(file_path: &Path) -> Option<PathBuf> {
-    let mut current = file_path.parent()?;
-    loop {
-        let candidate = current.join("selene.toml");
-        if candidate.is_file() {
-            return Some(candidate);
-        }
-        current = current.parent()?;
+/// The settings under [lint] in evi.toml.
+pub fn parse_settings(settings: &toml::Table) -> Result<CheckerConfig<toml::Value>> {
+    settings
+        .clone()
+        .try_into()
+        .context("invalid settings under [lint]")
+}
+
+fn working_dir() -> PathBuf {
+    std::env::current_dir().unwrap_or_else(|_| PathBuf::from("."))
+}
+
+/// The settings, and the folder that their paths start from.
+fn load_config(
+    settings: &toml::Table,
+    explicit: Option<&Path>,
+) -> Result<(CheckerConfig<toml::Value>, PathBuf)> {
+    let own = explicit
+        .map(PathBuf::from)
+        .or_else(|| tools::own_settings(CONFIG_FILES));
+    match own {
+        Some(path) => parse_config_file(&path),
+        None => Ok((parse_settings(settings)?, working_dir())),
     }
 }
 
-fn load_config_with_dir(explicit: Option<&Path>) -> Result<(CheckerConfig<toml::Value>, PathBuf)> {
-    let candidate = explicit.map(PathBuf::from).or_else(|| {
-        let default = PathBuf::from("selene.toml");
-        default.exists().then_some(default)
-    });
-    load_config_from_option(candidate.as_deref())
-}
-
-fn load_config_from_option(
-    candidate: Option<&Path>,
-) -> Result<(CheckerConfig<toml::Value>, PathBuf)> {
-    let Some(path) = candidate else {
-        return Ok((
-            CheckerConfig {
-                std: Some("roblox".to_string()),
-                ..Default::default()
-            },
-            std::env::current_dir().unwrap_or_else(|_| PathBuf::from(".")),
-        ));
+fn parse_config_file(path: &Path) -> Result<(CheckerConfig<toml::Value>, PathBuf)> {
+    let parsed = if tools::is_evi_toml(path) {
+        parse_settings(&StyleSections::read(path)?.lint)?
+    } else {
+        let raw = fs::read_to_string(path)
+            .with_context(|| format!("failed to read {}", path.display()))?;
+        toml::from_str(&raw).with_context(|| format!("failed to parse {}", path.display()))?
     };
-
-    let raw =
-        fs::read_to_string(path).with_context(|| format!("failed to read {}", path.display()))?;
-    let parsed: CheckerConfig<toml::Value> =
-        toml::from_str(&raw).with_context(|| format!("failed to parse {}", path.display()))?;
     let config_dir = path
         .parent()
         .filter(|p| !p.as_os_str().is_empty())

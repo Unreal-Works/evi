@@ -96,14 +96,9 @@ fn scaffold_starter_project(project_name: &str) -> Result<()> {
              \"luau-lsp.sourcemap.autogenerate\": false,\n  \
              \"luau-lsp.sourcemap.enabled\": false\n}\n",
         ),
-        ("selene.toml", "std = \"roblox\"\n"),
-        (
-            "stylua.toml",
-            "column_width = 100\nindent_type = \"Spaces\"\nindent_width = 4\nline_endings = \"Unix\"\n",
-        ),
         (
             "src/shared/Hello.luau",
-            "local Hello = {}\n\nfunction Hello.greet(name: string): string\n    return \"Hello from \" .. name\nend\n\nreturn Hello\n",
+            "local Hello = {}\n\nfunction Hello.greet(name: string): string\n\treturn \"Hello from \" .. name\nend\n\nreturn Hello\n",
         ),
         (
             "src/server/init.server.luau",
@@ -586,7 +581,7 @@ pub fn check(config: &EviConfig, fix: bool) -> Result<()> {
         }
     }
 
-    if config.checks.analyze && config.tools.luau_lsp.tool.enabled {
+    if config.checks.analyze && config.tools.luau_lsp.enabled {
         tracing::debug!("analyze");
         match run_analyze(config, None, &[], Some(&mut summaries)) {
             Ok(()) => passed.push("analyze"),
@@ -645,6 +640,7 @@ fn run_fmt(
     }
     tools::stylua::run_with_summaries(
         &config.tools.stylua,
+        &config.fmt,
         check_only,
         &config.project.src_dirs,
         args,
@@ -675,6 +671,7 @@ fn run_lint(
     }
     tools::selene::lint_with_summaries(
         &config.tools.selene,
+        &config.lint,
         &config.project.src_dirs,
         args,
         "lint",
@@ -714,7 +711,7 @@ fn analysis_sourcemap(
     args: &[String],
 ) -> Result<AnalysisSourcemap> {
     let forwarded = tools::luau_lsp::has_flag(args, "--sourcemap")
-        || tools::luau_lsp::has_flag(&config.tools.luau_lsp.tool.args, "--sourcemap");
+        || tools::luau_lsp::has_flag(&config.tools.luau_lsp.args, "--sourcemap");
     if let Some(path) = explicit {
         if forwarded {
             bail!("--sourcemap is also in the arguments for luau-lsp, which takes only one");
@@ -766,15 +763,11 @@ fn run_analyze(
     } else {
         full_args.extend_from_slice(args);
     }
-    if tools::run_override_if_configured(
-        ToolKind::LuauLsp,
-        &config.tools.luau_lsp.tool,
-        &full_args,
-    )? {
+    if tools::run_override_if_configured(ToolKind::LuauLsp, &config.tools.luau_lsp, &full_args)? {
         return Ok(());
     }
     tools::luau_lsp::analyze_with_summaries(
-        &config.tools.luau_lsp,
+        &config.luau_lsp(),
         sourcemap_path.as_deref(),
         &config.project.src_dirs,
         args,
@@ -862,7 +855,7 @@ pub fn plugin(config: &EviConfig, args: &[String]) -> Result<()> {
 }
 
 pub fn lsp(config: &EviConfig, args: &[String]) -> Result<()> {
-    if !config.tools.luau_lsp.tool.enabled {
+    if !config.tools.luau_lsp.enabled {
         anyhow::bail!("tool 'luau-lsp' is disabled in evi.toml");
     }
 
@@ -880,14 +873,11 @@ pub fn lsp(config: &EviConfig, args: &[String]) -> Result<()> {
                 full_args.push(arg.clone());
             }
         }
-        if tools::run_override_if_configured(
-            ToolKind::LuauLsp,
-            &config.tools.luau_lsp.tool,
-            &full_args,
-        )? {
+        if tools::run_override_if_configured(ToolKind::LuauLsp, &config.tools.luau_lsp, &full_args)?
+        {
             return Ok(());
         }
-        return tools::luau_lsp::run_raw(&config.tools.luau_lsp, &full_args);
+        return tools::luau_lsp::run_raw(&config.luau_lsp(), &full_args);
     }
 
     crate::lsp::run_proxy(config, args)
@@ -895,5 +885,5 @@ pub fn lsp(config: &EviConfig, args: &[String]) -> Result<()> {
 
 pub async fn tool(config: &EviConfig, name: ToolName, args: &[String]) -> Result<()> {
     let kind = ToolKind::from_cli(name);
-    tools::run_tool(kind, &config.tools, args).await
+    tools::run_tool(kind, config, args).await
 }

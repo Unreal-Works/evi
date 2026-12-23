@@ -8,14 +8,18 @@ use std::ops::Range;
 
 use similar::{Algorithm, DiffTag, TextDiff};
 pub use stylua_lib::Range as StyluaRange;
-use stylua_lib::{Config, OutputVerification, editorconfig, format_code};
+use stylua_lib::{Config, LuaVersion, OutputVerification, editorconfig, format_code};
 use walkdir::WalkDir;
 
-use crate::config::ToolEntry;
+use crate::config::{StyleSections, ToolEntry};
 use crate::diagnostics::{self, Diagnostic, FileId, Label, Reporter, Summary};
+use crate::tools;
+
+const CONFIG_FILES: &[&str] = &["stylua.toml", ".stylua.toml"];
 
 pub fn run_with_summaries(
     entry: &ToolEntry,
+    settings: &toml::Table,
     check_only: bool,
     src_dirs: &[PathBuf],
     extra_args: &[String],
@@ -44,7 +48,10 @@ pub fn run_with_summaries(
         targets.extend(src_dirs.iter().cloned());
     }
 
-    let config = load_config(config_path.as_deref())?;
+    if config_path.is_none() {
+        tools::warn_about_unused_settings("fmt", settings, CONFIG_FILES);
+    }
+    let config = load_config(settings, config_path.as_deref())?;
     let mut reporter = Reporter::stderr();
     let mut total_files = 0usize;
     let mut changed_files = 0usize;
@@ -225,8 +232,15 @@ fn truncate(line: &str) -> String {
     }
 }
 
-pub fn run_raw(entry: &ToolEntry, extra_args: &[String]) -> Result<()> {
-    run_with_summaries(entry, false, &[], extra_args, "stylua", None)
+pub fn run_raw(entry: &ToolEntry, settings: &toml::Table, extra_args: &[String]) -> Result<()> {
+    run_with_summaries(entry, settings, false, &[], extra_args, "stylua", None)
+}
+
+/// Format generated code the way that `evi fmt` would.
+pub fn format_generated(settings: &toml::Table, source: &str) -> Result<String> {
+    let config = load_config(settings, None)?;
+    format_code(source, config, None, OutputVerification::None)
+        .context("failed to format generated code")
 }
 
 struct CachedConfig {
@@ -234,8 +248,8 @@ struct CachedConfig {
     config: Config,
 }
 
-/// Reusable stylua runner that resolves the nearest stylua.toml or .stylua.toml
-/// for each file and caches parsed configs with mtime-based reloading.
+/// Reusable stylua runner that resolves the nearest stylua.toml, .stylua.toml or
+/// evi.toml for each file and caches parsed configs with mtime-based reloading.
 #[derive(Default)]
 pub struct StyluaRunner {
     cache: HashMap<Option<PathBuf>, CachedConfig>,
@@ -261,7 +275,7 @@ impl StyluaRunner {
     }
 
     fn config_for_file(&mut self, file_path: &Path) -> Result<Config> {
-        let config_path = find_config_for_file(file_path);
+        let config_path = tools::closest_settings(file_path, CONFIG_FILES);
         let Some(ref path) = config_path else {
             return Ok(load_editorconfig_or_default(file_path));
         };
@@ -287,53 +301,52 @@ impl StyluaRunner {
     }
 }
 
-/// Walk upward from a file's parent directory to find the nearest stylua.toml
-/// or .stylua.toml.
-pub fn find_config_for_file(file_path: &Path) -> Option<PathBuf> {
-    let mut current = file_path.parent()?;
-    loop {
-        for name in ["stylua.toml", ".stylua.toml"] {
-            let candidate = current.join(name);
-            if candidate.is_file() {
-                return Some(candidate);
-            }
-        }
-        current = current.parent()?;
+/// StyLua's own defaults, except that every file is Luau.
+fn default_config() -> Config {
+    let mut config = Config::new();
+    config.syntax = LuaVersion::Luau;
+    config
+}
+
+/// The settings under [fmt] in evi.toml, on top of the defaults.
+pub fn parse_settings(settings: &toml::Table) -> Result<Config> {
+    let mut config: Config = settings
+        .clone()
+        .try_into()
+        .context("invalid settings under [fmt]")?;
+    if !settings.contains_key("syntax") {
+        config.syntax = default_config().syntax;
     }
+    Ok(config)
 }
 
 fn load_editorconfig_or_default(file_path: &Path) -> Config {
-    match editorconfig::parse(Config::new(), file_path) {
+    match editorconfig::parse(default_config(), file_path) {
         Ok(config) => config,
         Err(err) => {
             tracing::warn!(path = %file_path.display(), %err, "failed to load editorconfig for stylua");
-            Config::new()
+            default_config()
         }
     }
 }
 
 fn parse_config_file(path: &Path) -> Result<Config> {
+    if tools::is_evi_toml(path) {
+        return parse_settings(&StyleSections::read(path)?.fmt);
+    }
     let raw =
         fs::read_to_string(path).with_context(|| format!("failed to read {}", path.display()))?;
     toml::from_str(&raw).with_context(|| format!("failed to parse {}", path.display()))
 }
 
-fn load_config(explicit: Option<&Path>) -> Result<Config> {
-    let candidate = explicit.map(PathBuf::from).or_else(|| {
-        for name in ["stylua.toml", ".stylua.toml"] {
-            let path = PathBuf::from(name);
-            if path.exists() {
-                return Some(path);
-            }
-        }
-        None
-    });
-
-    let Some(path) = candidate else {
-        return Ok(Config::new());
-    };
-
-    parse_config_file(&path)
+fn load_config(settings: &toml::Table, explicit: Option<&Path>) -> Result<Config> {
+    let own = explicit
+        .map(PathBuf::from)
+        .or_else(|| tools::own_settings(CONFIG_FILES));
+    match own {
+        Some(path) => parse_config_file(&path),
+        None => parse_settings(settings),
+    }
 }
 
 fn collect_lua_files(target: &Path) -> Vec<PathBuf> {
@@ -441,6 +454,49 @@ mod tests {
         assert_eq!(formatted, "local s = 'hi'\n");
 
         let _ = fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn runner_uses_the_closest_settings() {
+        let root = unique_temp_dir("evi-stylua-evi-toml");
+        let nested = root.join("game").join("src");
+        fs::create_dir_all(&nested).unwrap();
+        fs::write(root.join("stylua.toml"), "quote_style = \"ForceSingle\"\n").unwrap();
+        let evi_toml = root.join("game").join("evi.toml");
+        fs::write(&evi_toml, "[fmt]\nindent_type = \"Spaces\"\n").unwrap();
+        let file = nested.join("hello.luau");
+        let source = "do\n\tprint(\"hi\")\nend\n";
+
+        let mut runner = StyluaRunner::default();
+        let mut format = || runner.format_text(&file, source, None).unwrap();
+        assert_eq!(format().as_deref(), Some("do\n    print(\"hi\")\nend\n"));
+
+        // In one folder, StyLua's own file goes first.
+        let own = root.join("game").join(".stylua.toml");
+        fs::write(&own, "quote_style = \"ForceSingle\"\n").unwrap();
+        assert_eq!(format().as_deref(), Some("do\n\tprint('hi')\nend\n"));
+
+        // An evi.toml without settings stands for the defaults.
+        fs::remove_file(&own).unwrap();
+        fs::remove_file(&evi_toml).unwrap();
+        fs::create_dir_all(root.join("game/src")).unwrap();
+        fs::write(nested.join("evi.toml"), "[project]\nname = \"game\"\n").unwrap();
+        assert_eq!(format(), None);
+
+        let _ = fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn settings_start_from_luau_and_reject_typos() {
+        let parse = |settings: &str| parse_settings(&toml::from_str(settings).unwrap());
+        assert_eq!(parse("column_width = 80").unwrap().syntax, LuaVersion::Luau);
+        assert_eq!(
+            parse("syntax = \"Lua51\"").unwrap().syntax,
+            LuaVersion::Lua51
+        );
+        let err = format!("{:#}", parse("column_widht = 80").unwrap_err());
+        assert!(err.contains("[fmt]"), "{err}");
+        assert!(err.contains("column_widht"), "{err}");
     }
 
     #[test]

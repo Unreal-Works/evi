@@ -6,12 +6,13 @@ pub mod stylua;
 pub mod wally;
 
 use std::fmt;
+use std::path::{Path, PathBuf};
 use std::process::{Command, ExitCode, Stdio};
 
 use anyhow::{Context, Result, bail};
 
 use crate::cli::ToolName;
-use crate::config::{ToolEntry, ToolsConfig};
+use crate::config::{DEFAULT_CONFIG_FILE, EviConfig, ToolEntry, ToolsConfig};
 
 /// Returned when a tool already reported its own output and only needs to
 /// propagate a non-zero exit status.
@@ -70,9 +71,44 @@ impl ToolKind {
             ToolKind::Rojo => &tools.rojo,
             ToolKind::Selene => &tools.selene,
             ToolKind::Wally => &tools.wally,
-            ToolKind::LuauLsp => &tools.luau_lsp.tool,
+            ToolKind::LuauLsp => &tools.luau_lsp,
             ToolKind::Stylua => &tools.stylua,
         }
+    }
+}
+
+/// The settings that apply to a source file: the closest of a tool's own files,
+/// which go by `names`, and evi.toml. In one folder, the tool's own file wins.
+fn closest_settings(file: &Path, names: &[&str]) -> Option<PathBuf> {
+    file.ancestors().skip(1).find_map(|dir| {
+        names
+            .iter()
+            .chain([&DEFAULT_CONFIG_FILE])
+            .map(|name| dir.join(name))
+            .find(|path| path.is_file())
+    })
+}
+
+fn is_evi_toml(path: &Path) -> bool {
+    path.file_name()
+        .is_some_and(|name| name == DEFAULT_CONFIG_FILE)
+}
+
+/// The tool's own settings file in the working directory, if it has one.
+fn own_settings(names: &[&str]) -> Option<PathBuf> {
+    names.iter().map(PathBuf::from).find(|path| path.exists())
+}
+
+/// Say so when evi.toml has settings that the tool's own file keeps from applying.
+fn warn_about_unused_settings(section: &str, settings: &toml::Table, names: &[&str]) {
+    if settings.is_empty() {
+        return;
+    }
+    if let Some(path) = own_settings(names) {
+        tracing::warn!(
+            "{} is used instead of [{section}] in evi.toml, keep only one of them",
+            path.display()
+        );
     }
 }
 
@@ -121,17 +157,17 @@ pub fn run_override_if_configured(
 
 /// Dispatch a tool invocation directly to the built-in library, or run an
 /// explicit override binary if configured in evi.toml.
-pub async fn run_tool(kind: ToolKind, tools: &ToolsConfig, args: &[String]) -> Result<()> {
-    let entry = kind.entry(tools);
+pub async fn run_tool(kind: ToolKind, config: &EviConfig, args: &[String]) -> Result<()> {
+    let entry = kind.entry(&config.tools);
     if run_override_if_configured(kind, entry, args)? {
         return Ok(());
     }
 
     match kind {
         ToolKind::Rojo => rojo::run_raw(entry, args),
-        ToolKind::Selene => selene::run_raw(entry, args),
+        ToolKind::Selene => selene::run_raw(entry, &config.lint, args),
         ToolKind::Wally => wally::run_raw(entry, args),
-        ToolKind::LuauLsp => luau_lsp::run_raw(&tools.luau_lsp, args),
-        ToolKind::Stylua => stylua::run_raw(entry, args),
+        ToolKind::LuauLsp => luau_lsp::run_raw(&config.luau_lsp(), args),
+        ToolKind::Stylua => stylua::run_raw(entry, &config.fmt, args),
     }
 }

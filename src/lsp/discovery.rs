@@ -5,7 +5,7 @@ use std::path::{Path, PathBuf};
 use serde::Deserialize;
 use walkdir::WalkDir;
 
-use crate::config::{LuauLspConfig, TestConfig};
+use crate::config::{AnalyzeConfig, LuauLspConfig, TestConfig, ToolEntry};
 use crate::tools::luau_lsp::{resolved_fflags, resolved_ignores};
 
 const IGNORED_DIRS: &[&str] = &[
@@ -29,10 +29,12 @@ pub struct DiscoveredProject {
     pub project_file: PathBuf,
     pub sourcemap_path: PathBuf,
     pub sourcemap_file_name: String,
-    /// Normalized FFlag args from the project's `[tools.luau_lsp]` settings.
+    /// Normalized FFlag args from the project's `[analyze]` settings.
     pub luau_lsp_flags: Vec<String>,
-    /// Ignore globs from the project's `[tools.luau_lsp]` settings and defaults.
+    /// Ignore globs from the project's `[analyze]` settings and defaults.
     pub luau_lsp_ignore: Vec<String>,
+    /// The project's `[analyze]` settings.
+    pub luau_lsp: LuauLspConfig,
     /// Where the bundled Jest is injected in the DataModel, from `[test].jest_path`.
     pub jest_path: Vec<String>,
 }
@@ -41,6 +43,7 @@ pub struct DiscoveredProject {
 #[serde(default)]
 struct MinimalEviConfig {
     project: MinimalProjectConfig,
+    analyze: AnalyzeConfig,
     tools: MinimalToolsConfig,
     test: TestConfig,
 }
@@ -48,7 +51,7 @@ struct MinimalEviConfig {
 #[derive(Debug, Default, Deserialize)]
 #[serde(default)]
 struct MinimalToolsConfig {
-    luau_lsp: LuauLspConfig,
+    luau_lsp: ToolEntry,
 }
 
 #[derive(Debug, Default, Deserialize)]
@@ -111,23 +114,34 @@ fn detect_project_in_dir(dir: &Path) -> Option<DiscoveredProject> {
     let evi_toml = dir.join("evi.toml");
     if evi_toml.is_file() {
         if let Ok(raw) = fs::read_to_string(&evi_toml) {
-            if let Ok(parsed) = toml::from_str::<MinimalEviConfig>(&raw) {
-                let rel_project = parsed
-                    .project
-                    .rojo_project
-                    .unwrap_or_else(|| PathBuf::from("default.project.json"));
-                let rel_sourcemap = parsed
-                    .project
-                    .sourcemap_path
-                    .unwrap_or_else(|| PathBuf::from("sourcemap.json"));
-                let project_file = dir.join(&rel_project);
-                if project_file.is_file() {
-                    let mut project = build_project(dir, project_file, rel_sourcemap);
-                    project.luau_lsp_flags = resolved_fflags(&parsed.tools.luau_lsp);
-                    project.luau_lsp_ignore = resolved_ignores(&parsed.tools.luau_lsp);
-                    project.jest_path = parsed.test.jest_path;
-                    return Some(project);
+            match toml::from_str::<MinimalEviConfig>(&raw) {
+                Ok(parsed) => {
+                    let rel_project = parsed
+                        .project
+                        .rojo_project
+                        .unwrap_or_else(|| PathBuf::from("default.project.json"));
+                    let rel_sourcemap = parsed
+                        .project
+                        .sourcemap_path
+                        .unwrap_or_else(|| PathBuf::from("sourcemap.json"));
+                    let project_file = dir.join(&rel_project);
+                    if project_file.is_file() {
+                        let mut project = build_project(dir, project_file, rel_sourcemap);
+                        let luau_lsp = LuauLspConfig {
+                            tool: parsed.tools.luau_lsp,
+                            settings: parsed.analyze,
+                        };
+                        project.luau_lsp_flags = resolved_fflags(&luau_lsp);
+                        project.luau_lsp_ignore = resolved_ignores(&luau_lsp.settings);
+                        project.luau_lsp = luau_lsp;
+                        project.jest_path = parsed.test.jest_path;
+                        return Some(project);
+                    }
                 }
+                Err(err) => tracing::warn!(
+                    "using the default settings for {}, its evi.toml has a mistake: {err}",
+                    dir.display()
+                ),
             }
         }
     }
@@ -198,7 +212,8 @@ fn build_project(dir: &Path, project_file: PathBuf, rel_sourcemap: PathBuf) -> D
         sourcemap_path,
         sourcemap_file_name,
         luau_lsp_flags: resolved_fflags(&default_luau),
-        luau_lsp_ignore: resolved_ignores(&default_luau),
+        luau_lsp_ignore: resolved_ignores(&default_luau.settings),
+        luau_lsp: default_luau,
         jest_path: crate::testing::jest::default_path(),
     }
 }

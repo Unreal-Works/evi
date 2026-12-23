@@ -11,8 +11,6 @@ This makes `evi.toml` and a small game to start from:
 ```text
 evi.toml               settings for evi
 default.project.json   which folder goes where in the game
-selene.toml            settings for evi lint
-stylua.toml            settings for evi fmt
 src/client             scripts that run for each player
 src/server             scripts that run on the server
 src/shared             modules for both

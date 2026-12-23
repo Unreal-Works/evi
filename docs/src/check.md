@@ -25,19 +25,24 @@ is a broken project that shows what the messages look like.
 
 ## Settings
 
-Formatting and linting use `stylua.toml` and `selene.toml`, as StyLua and selene do.
-The Roblox standard library is part of evi, so `std = "roblox"` works without a
-download.
-
-The type checker uses opinionated defaults for Roblox development. Change them in `evi.toml`:
+The defaults are made for Roblox: StyLua's own style, selene with the Roblox standard
+library, and strict types. Change them in `evi.toml`:
 
 ```toml
-[tools.luau_lsp]
-solver = "new"                 # or "old"
+[fmt]
+indent_type = "Spaces"
+sort_requires = { enabled = true }
+
+[lint.rules]
+shadowing = "allow"
+
+[analyze]
+language_mode = "nonstrict"
 ignore = ["**/Generated/**"]
-base_luaurc = ".luaurc"
-fflags = { LuauFlag = true }
 ```
+
+[evi.toml](config.md#formatting) lists the rest. `--!nonstrict` at the top of a file changes
+the types of only that file.
 
 `evi check` can skip a step:
 
@@ -45,3 +50,16 @@ fflags = { LuauFlag = true }
 [checks]
 analyze = false
 ```
+
+### With stylua.toml, selene.toml and .luaurc
+
+Projects that have these files can keep them. evi then uses `stylua.toml` and
+`selene.toml` instead of the settings in `evi.toml`, and a `.luaurc` on top of them.
+
+To move them into `evi.toml`, put what is in `stylua.toml` under `[fmt]`, and what is in
+`selene.toml` under `[lint]`, so that `[rules]` becomes `[lint.rules]`. What is in
+`.luaurc` goes under `[analyze]`, where `languageMode` is
+[`language_mode`](config.md#types). Then delete the files.
+
+Keep them if something other than evi reads them too, such as another editor extension
+or a program that you set as `bin`.

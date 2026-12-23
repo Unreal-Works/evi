@@ -5,8 +5,8 @@ with a `#` in front have no default.
 
 evi reads `evi.toml` from the folder that you run it in. `--config` picks another file.
 Paths in it start from the folder that you run evi in. evi stops at a setting
-that it doesn't know under `[assets]` and `[rbx]`. Anywhere else it says nothing, so
-check the spelling if one has no effect.
+that it doesn't know under `[assets]`, `[rbx]`, `[fmt]`, `[lint]`, `[analyze]` and `[tools]`.
+Anywhere else it says nothing, so check the spelling if one has no effect.
 
 ## Project
 
@@ -220,6 +220,89 @@ lint = true
 analyze = true
 ```
 
+## Formatting
+
+For `evi fmt`. This takes everything that
+[`stylua.toml`](https://github.com/JohnnyMorganz/StyLua#options) does:
+
+```toml
+[fmt]
+syntax = "Luau"
+column_width = 120
+line_endings = "Unix"
+indent_type = "Tabs"
+indent_width = 4
+quote_style = "AutoPreferDouble"
+call_parentheses = "Always"
+collapse_simple_statement = "Never"
+space_after_function_names = "Never"
+block_newline_gaps = "Never"
+sort_requires = { enabled = false }
+```
+
+evi doesn't use these if there is a `stylua.toml` or `.stylua.toml` next to `evi.toml`.
+
+## Linting
+
+For `evi lint`. This takes everything that
+[`selene.toml`](https://kampfkarren.github.io/selene/usage/configuration.html) does:
+
+```toml
+[lint]
+# The standard library. "roblox+mine" adds the one in mine.yml.
+std = "roblox"
+
+# Globs of files to leave out
+exclude = []
+
+# "allow", "warn" or "deny" for each rule
+[lint.rules]
+# shadowing = "allow"
+
+# Options of a rule
+[lint.config]
+# unused_variable = { ignore_pattern = "^_" }
+```
+
+evi doesn't use these if there is a `selene.toml` next to `evi.toml`.
+
+## Types
+
+For `evi analyze`:
+
+```toml
+[analyze]
+# The type solver: "new" or "old"
+solver = "new"
+
+# Extra globs to ignore, added to Packages, ServerPackages and DevPackages
+ignore = []
+
+# Extra Luau FFlags
+# fflags = { SomeFlag = true }
+
+# For files without --!strict or the like: "strict", "nonstrict" or "nocheck"
+language_mode = "strict"
+
+# Luau's own lints, with "*" for all of them
+# lint = { LocalUnused = false }
+
+# Fail when there is one of these lints, instead of only showing it
+lint_errors = false
+
+# Globals to accept
+globals = []
+
+# What require("@lib/thing") looks for
+# aliases = { lib = "src/shared/lib" }
+
+# Use this .luaurc instead of the settings from language_mode on
+# base_luaurc = "path/to/.luaurc"
+```
+
+A `.luaurc` in the project goes on top of these. When you open a folder with several
+projects in an editor, the language server takes these from the first one.
+
 ## Tests and coverage
 
 ```toml
@@ -273,7 +356,7 @@ args = []
 
 ## Tools
 
-There is one section for each tool in evi: `tools.rojo`, `tools.selene`, `tools.wally`,
+How to run each tool in evi: `tools.rojo`, `tools.selene`, `tools.wally`,
 `tools.luau_lsp` and `tools.stylua`.
 
 ```toml
@@ -286,22 +369,4 @@ enabled = true
 
 # More arguments for the tool
 args = []
-```
-
-`tools.luau_lsp` also has settings of its own, shared between `evi analyze` and
-`evi lsp`:
-
-```toml
-[tools.luau_lsp]
-# "new" (default) or "old"
-solver = "new"
-
-# Extra globs to ignore, added to Packages, ServerPackages and DevPackages
-ignore = []
-
-# Base .luaurc file. Auto-detected from .luaurc if present; set to "" to disable
-# base_luaurc = ".luaurc"
-
-# Extra Luau FFlags
-# fflags = { SomeFlag = true }
 ```
