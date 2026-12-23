@@ -6,7 +6,7 @@ use std::sync::Arc;
 use anyhow::{Context, Result};
 use librojo::cli::Options;
 use librojo::memofs::Vfs;
-use librojo::{EviHook, LiveServer, ServeSession};
+use librojo::{EviHook, LiveServer, ServeSession, TreeHook};
 
 use crate::config::ToolEntry;
 
@@ -34,16 +34,19 @@ pub fn build(
     project: &Path,
     output: &Path,
     extra_args: &[String],
+    tree_hook: Option<TreeHook>,
 ) -> Result<()> {
     ensure_parent_dir(output)?;
-    let mut args = vec![
+    let mut args = vec!["rojo".to_string()];
+    args.extend_from_slice(&entry.args);
+    args.extend([
         "build".to_string(),
         project.display().to_string(),
         "-o".to_string(),
         output.display().to_string(),
-    ];
+    ]);
     args.extend_from_slice(extra_args);
-    run_raw(entry, &args)
+    Options::run_from_args_with_hook(args, tree_hook)
 }
 
 pub fn sourcemap(
@@ -99,6 +102,7 @@ pub fn serve_in_process(
     host: IpAddr,
     port: u16,
     evi_hook: EviHook,
+    tree_hook: Option<TreeHook>,
     on_listening: impl FnOnce(),
 ) -> Result<()> {
     let project_path = if project.is_absolute() {
@@ -108,7 +112,7 @@ pub fn serve_in_process(
     };
 
     let vfs = Vfs::new_default()?;
-    let session = Arc::new(ServeSession::new(vfs, project_path)?);
+    let session = Arc::new(ServeSession::new_with_hook(vfs, project_path, tree_hook)?);
     let allowed_hosts = session.serve_allowed_hosts().to_vec();
     let bind_ip = if host == IpAddr::V4(Ipv4Addr::UNSPECIFIED) {
         session

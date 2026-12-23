@@ -556,9 +556,9 @@ fn workspace_luaurc(config: &EviConfig) -> Result<Option<PathBuf>> {
     let Some((root, first)) = sources.next() else {
         return Ok(None);
     };
-    let luaurc = resolved_base_luaurc(&first.settings, root)?;
+    let luaurc = resolved_base_luaurc(&first.settings, root, &first.src_dirs)?;
     for (other_root, other) in sources {
-        if resolved_base_luaurc(&other.settings, other_root)? != luaurc {
+        if resolved_base_luaurc(&other.settings, other_root, &other.src_dirs)? != luaurc {
             tracing::warn!(
                 used = %root.display(),
                 ignored = %other_root.display(),

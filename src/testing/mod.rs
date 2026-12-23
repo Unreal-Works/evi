@@ -76,7 +76,7 @@ pub fn run(config: &EviConfig, args: &TestArgs) -> Result<()> {
     let choice = match Choice::parse(settings.jest.as_deref()) {
         Choice::File(path) if jest::needs_build(&path) => {
             let model = work_dir.0.join("jest.rbxm");
-            commands::build(config, Some(&path), Some(&model), &[])
+            commands::build_without_aliases(config, Some(&path), Some(&model), &[])
                 .with_context(|| format!("test.jest: failed to build {}", path.display()))?;
             Choice::File(model)
         }

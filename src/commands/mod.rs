@@ -233,9 +233,22 @@ pub async fn dev(
 
     let syncback_enabled = config.bridge.enabled && config.bridge.syncback && !no_syncback;
     let evi_hook = rojo_bridge::build_rojo_hook(syncback_enabled, launch.clone());
+    let project_root = std::env::current_dir().context("failed to get working directory")?;
+    let alias_hook = crate::aliases::tree_hook(
+        project_root,
+        config.project.src_dirs.clone(),
+        config.configured_aliases(),
+    );
+    let build_hook = Arc::clone(&alias_hook);
 
     tokio::task::spawn_blocking(move || {
-        tools::rojo::serve_in_process(&project_path, host, listen_port, evi_hook, || {
+        tools::rojo::serve_in_process(
+            &project_path,
+            host,
+            listen_port,
+            evi_hook,
+            Some(alias_hook),
+            || {
             tracing::info!(
                 project = %project_path.display(),
                 host = %host,
@@ -261,6 +274,7 @@ pub async fn dev(
             let project_cfg = project_cfg.clone();
             let rojo_entry = rojo_entry.clone();
             let studio_cfg = studio_cfg.clone();
+            let build_hook = Arc::clone(&build_hook);
             std::thread::spawn(move || {
                 if let Some(ticket) = &launch {
                     if ticket.is_reattaching() {
@@ -299,9 +313,13 @@ pub async fn dev(
                             path = %target_place.display(),
                             "building local place before opening Roblox Studio"
                         );
-                        if let Err(err) =
-                            tools::rojo::build(&rojo_entry, &project_path, &target_place, &[])
-                        {
+                        if let Err(err) = tools::rojo::build(
+                            &rojo_entry,
+                            &project_path,
+                            &target_place,
+                            &[],
+                            Some(build_hook),
+                        ) {
                             tracing::warn!(%err, "failed to build local place before opening Studio");
                             return;
                         }
@@ -370,6 +388,33 @@ pub fn build(
     output: Option<&Path>,
     args: &[String],
 ) -> Result<()> {
+    let project_root = std::env::current_dir().context("failed to get working directory")?;
+    let hook = crate::aliases::tree_hook(
+        project_root,
+        config.project.src_dirs.clone(),
+        config.configured_aliases(),
+    );
+    build_with_hook(config, project, output, args, Some(hook))
+}
+
+/// Build a Rojo project without injecting the current project's aliases, used
+/// for standalone external models such as a custom Jest package.
+pub fn build_without_aliases(
+    config: &EviConfig,
+    project: Option<&Path>,
+    output: Option<&Path>,
+    args: &[String],
+) -> Result<()> {
+    build_with_hook(config, project, output, args, None)
+}
+
+fn build_with_hook(
+    config: &EviConfig,
+    project: Option<&Path>,
+    output: Option<&Path>,
+    args: &[String],
+    tree_hook: Option<librojo::TreeHook>,
+) -> Result<()> {
     let project = project.unwrap_or(&config.project.rojo_project);
     let output = output.unwrap_or(&config.project.build_output);
     let mut full_args = vec![
@@ -382,7 +427,7 @@ pub fn build(
     if tools::run_override_if_configured(ToolKind::Rojo, &config.tools.rojo, &full_args)? {
         return Ok(());
     }
-    tools::rojo::build(&config.tools.rojo, project, output, args)
+    tools::rojo::build(&config.tools.rojo, project, output, args, tree_hook)
 }
 
 pub struct RunArgs {

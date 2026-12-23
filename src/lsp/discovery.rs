@@ -1,11 +1,11 @@
-use std::collections::HashSet;
+use std::collections::{BTreeMap, HashSet};
 use std::fs;
 use std::path::{Path, PathBuf};
 
 use serde::Deserialize;
 use walkdir::WalkDir;
 
-use crate::config::{AnalyzeConfig, LuauLspConfig, TestConfig, ToolEntry};
+use crate::config::{AnalyzeConfig, LuauLspConfig, ProjectConfig, TestConfig, ToolEntry};
 use crate::tools::luau_lsp::{resolved_fflags, resolved_ignores};
 
 const IGNORED_DIRS: &[&str] = &[
@@ -43,6 +43,7 @@ pub struct DiscoveredProject {
 #[serde(default)]
 struct MinimalEviConfig {
     project: MinimalProjectConfig,
+    aliases: BTreeMap<String, String>,
     analyze: AnalyzeConfig,
     tools: MinimalToolsConfig,
     test: TestConfig,
@@ -59,6 +60,7 @@ struct MinimalToolsConfig {
 struct MinimalProjectConfig {
     rojo_project: Option<PathBuf>,
     sourcemap_path: Option<PathBuf>,
+    src_dirs: Option<Vec<PathBuf>>,
 }
 
 /// Discover all Roblox/Rojo project roots inside the given workspace folders.
@@ -127,9 +129,16 @@ fn detect_project_in_dir(dir: &Path) -> Option<DiscoveredProject> {
                     let project_file = dir.join(&rel_project);
                     if project_file.is_file() {
                         let mut project = build_project(dir, project_file, rel_sourcemap);
+                        let mut settings = parsed.analyze;
+                        settings.aliases =
+                            crate::aliases::merge_configured(&parsed.aliases, &settings.aliases);
                         let luau_lsp = LuauLspConfig {
                             tool: parsed.tools.luau_lsp,
-                            settings: parsed.analyze,
+                            settings,
+                            src_dirs: parsed
+                                .project
+                                .src_dirs
+                                .unwrap_or_else(|| ProjectConfig::default().src_dirs),
                         };
                         project.luau_lsp_flags = resolved_fflags(&luau_lsp);
                         project.luau_lsp_ignore = resolved_ignores(&luau_lsp.settings);

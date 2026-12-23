@@ -46,6 +46,27 @@ src_dirs = ["src"]
 # universe_id = 9876543210
 ```
 
+## Aliases
+
+Short names for `require("@name/...")`.
+
+Every direct folder inside `project.src_dirs` (such as `src/client`, `src/server` and
+`src/shared`) and every installed Wally package in `Packages`, `ServerPackages` and
+`DevPackages` is available automatically under its own name:
+
+```luau
+local Vide = require("@Vide")
+local appStore = require("@client/stores/appStore")
+```
+
+Add extra aliases or override automatic ones under `[aliases]`:
+
+```toml
+[aliases]
+modules = "modules"
+Vide = "modules/Vide"
+```
+
 ## Studio
 
 ```toml
@@ -307,7 +328,7 @@ lint_errors = false
 # Globals to accept
 globals = []
 
-# What require("@lib/thing") looks for
+# Extra aliases (prefer top-level [aliases], which also works in Studio)
 # aliases = { lib = "src/shared/lib" }
 
 # Use this .luaurc instead of the settings from language_mode on

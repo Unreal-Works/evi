@@ -1291,6 +1291,13 @@
   },
   "description": "Settings for evi, the all in one Roblox toolchain.",
   "properties": {
+    "aliases": {
+      "additionalProperties": {
+        "type": "string"
+      },
+      "description": "Require aliases, such as `utils = \"modules/utils\"`. Folders inside `src_dirs` and installed Wally packages are added automatically under their own names.",
+      "type": "object"
+    },
     "analyze": {
       "allOf": [
         {

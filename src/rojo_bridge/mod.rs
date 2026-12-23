@@ -524,4 +524,130 @@ mod tests {
 
         let _ = fs::remove_dir_all(&temp_dir);
     }
+
+    #[test]
+    fn syncback_ignores_synthetic_alias_config_modules() {
+        let temp_dir =
+            std::env::temp_dir().join(format!("evi-alias-syncback-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&temp_dir);
+        fs::create_dir_all(temp_dir.join("src/workspace")).unwrap();
+        fs::create_dir_all(temp_dir.join("Packages")).unwrap();
+
+        fs::write(
+            temp_dir.join("default.project.json"),
+            r#"{
+  "name": "test",
+  "tree": {
+    "$className": "DataModel",
+    "ReplicatedStorage": {
+      "Packages": { "$path": "Packages" }
+    },
+    "Workspace": {
+      "$path": "src/workspace"
+    }
+  }
+}"#,
+        )
+        .unwrap();
+        fs::write(
+            temp_dir.join("src/workspace/Main.server.luau"),
+            "print(1)\n",
+        )
+        .unwrap();
+        fs::write(temp_dir.join("Packages/Vide.lua"), "return {}\n").unwrap();
+
+        let vfs = Vfs::new_default().unwrap();
+        vfs.set_watch_enabled(false);
+        let hook = crate::aliases::tree_hook(
+            temp_dir.clone(),
+            vec![std::path::PathBuf::from("src")],
+            Default::default(),
+        );
+        let session =
+            ServeSession::new_with_hook(vfs, temp_dir.join("default.project.json"), Some(hook))
+                .unwrap();
+        let session_id = session.session_id().to_string();
+
+        // Direct update of synthetic Workspace/.config is ignored.
+        let update_cfg = EviSyncbackInstanceRequest {
+            session_id: session_id.clone(),
+            instance_id: None,
+            parent_id: None,
+            parent_path: vec!["Workspace".into()],
+            name: ".config".into(),
+            old_name: None,
+            class_name: "ModuleScript".into(),
+            model_contents: encode_instance(
+                InstanceBuilder::new("ModuleScript")
+                    .with_name(".config")
+                    .with_property("Source", Variant::String("return {}\n".into())),
+            ),
+        };
+        let (status, resp_bytes) = process_syncback_instance(
+            &session,
+            true,
+            &rmp_serde::to_vec_named(&update_cfg).unwrap(),
+        );
+        assert_eq!(status, HTTP_OK);
+        let resp: EviSyncbackResponse = rmp_serde::from_slice(&resp_bytes).unwrap();
+        assert!(!resp.ok);
+        assert!(!temp_dir.join("src/workspace/.config.luau").exists());
+
+        // Direct removal of synthetic Workspace/.config is ignored.
+        let remove_cfg = EviRemoveInstanceRequest {
+            session_id: session_id.clone(),
+            instance_id: None,
+            parent_id: None,
+            parent_path: vec!["Workspace".into()],
+            name: ".config".into(),
+        };
+        let (status, resp_bytes) = process_syncback_remove(
+            &session,
+            true,
+            &rmp_serde::to_vec_named(&remove_cfg).unwrap(),
+        );
+        assert_eq!(status, HTTP_OK);
+        let resp: EviSyncbackResponse = rmp_serde::from_slice(&resp_bytes).unwrap();
+        assert!(!resp.ok);
+
+        // Syncing back Workspace as a whole must not write synthetic .config to disk.
+        let update_ws = EviSyncbackInstanceRequest {
+            session_id,
+            instance_id: None,
+            parent_id: None,
+            parent_path: vec![],
+            name: "Workspace".into(),
+            old_name: None,
+            class_name: "Workspace".into(),
+            model_contents: encode_instance(
+                InstanceBuilder::new("Workspace")
+                    .with_name("Workspace")
+                    .with_child(
+                        InstanceBuilder::new("ModuleScript")
+                            .with_name(".config")
+                            .with_property("Source", Variant::String("return {}\n".into())),
+                    )
+                    .with_child(
+                        InstanceBuilder::new("Script")
+                            .with_name("Main")
+                            .with_property("Source", Variant::String("print(2)\n".into())),
+                    ),
+            ),
+        };
+        let (status, resp_bytes) = process_syncback_instance(
+            &session,
+            true,
+            &rmp_serde::to_vec_named(&update_ws).unwrap(),
+        );
+        assert_eq!(status, HTTP_OK);
+        let resp: EviSyncbackResponse = rmp_serde::from_slice(&resp_bytes).unwrap();
+        assert!(resp.ok);
+        assert!(!temp_dir.join("src/workspace/.config.luau").exists());
+        assert_eq!(
+            fs::read_to_string(temp_dir.join("src/workspace/Main.server.luau")).unwrap(),
+            "print(2)\n"
+        );
+
+        let _ = fs::remove_dir_all(&temp_dir);
+    }
 }

@@ -1,3 +1,4 @@
+mod aliases;
 mod assets;
 mod cli;
 mod commands;

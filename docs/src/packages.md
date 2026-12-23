@@ -40,10 +40,11 @@ changes to `wally.toml`. The packages land in `Packages`, `ServerPackages` and
 
 ## Their types
 
-After `evi sync`, the types that a package exports are there for your code too:
+After `evi sync`, each installed package is available as an alias under its own name and
+exports its types to your code:
 
 ```luau
-local Vide = require(ReplicatedStorage.Packages.Vide)
+local Vide = require("@Vide")
 
 local count: Vide.Source<number> = Vide.source(0)
 ```

@@ -1,4 +1,3 @@
-use std::collections::BTreeMap;
 use std::ffi::CString;
 use std::fs;
 use std::hash::{DefaultHasher, Hash, Hasher};
@@ -486,7 +485,11 @@ pub fn resolved_ignores(config: &AnalyzeConfig) -> Vec<String> {
 
 /// The `.luaurc` that the settings in evi.toml stand for. Paths of aliases are
 /// made absolute, because the file isn't in the project.
-fn luaurc_contents(config: &AnalyzeConfig, project_root: &Path) -> Result<String> {
+fn luaurc_contents(
+    config: &AnalyzeConfig,
+    project_root: &Path,
+    src_dirs: &[PathBuf],
+) -> Result<String> {
     let mut luaurc = json!({ "languageMode": config.language_mode });
     if !config.lint.is_empty() {
         luaurc["lint"] = json!(config.lint);
@@ -497,23 +500,8 @@ fn luaurc_contents(config: &AnalyzeConfig, project_root: &Path) -> Result<String
     if !config.globals.is_empty() {
         luaurc["globals"] = json!(config.globals);
     }
-    if !config.aliases.is_empty() {
-        let root = std::path::absolute(project_root)
-            .with_context(|| format!("failed to find {}", project_root.display()))?;
-        let aliases: BTreeMap<_, _> = config
-            .aliases
-            .iter()
-            .map(|(name, value)| {
-                // One alias can stand for another, and `~` for the home folder.
-                let value = if value.starts_with(['@', '~']) {
-                    value.clone()
-                } else {
-                    let path: PathBuf = root.join(value).components().collect();
-                    path.display().to_string().replace('\\', "/")
-                };
-                (name, value)
-            })
-            .collect();
+    let aliases = crate::aliases::for_luaurc(&config.aliases, project_root, src_dirs)?;
+    if !aliases.is_empty() {
         luaurc["aliases"] = json!(aliases);
     }
     Ok(luaurc.to_string())
@@ -524,12 +512,13 @@ fn luaurc_contents(config: &AnalyzeConfig, project_root: &Path) -> Result<String
 pub fn resolved_base_luaurc(
     config: &AnalyzeConfig,
     project_root: &Path,
+    src_dirs: &[PathBuf],
 ) -> Result<Option<PathBuf>> {
     if let Some(configured) = &config.base_luaurc {
         return Ok((!configured.as_os_str().is_empty()).then(|| project_root.join(configured)));
     }
 
-    let contents = luaurc_contents(config, project_root)?;
+    let contents = luaurc_contents(config, project_root, src_dirs)?;
     let mut hasher = DefaultHasher::new();
     contents.hash(&mut hasher);
     let dir = std::env::temp_dir().join("evi-luaurc");
@@ -623,7 +612,9 @@ fn run_cli(entry: &LuauLspConfig, extra_args: &[String]) -> Result<()> {
                 configured.extend(non_fflag_args(&entry.tool.args));
             }
             if !has_flag(&configured, "--base-luaurc") && !has_flag(rest, "--base-luaurc") {
-                if let Some(luaurc) = resolved_base_luaurc(&entry.settings, Path::new("."))? {
+                if let Some(luaurc) =
+                    resolved_base_luaurc(&entry.settings, Path::new("."), &entry.src_dirs)?
+                {
                     configured.push(format!("--base-luaurc={}", luaurc.display()));
                 }
             }
@@ -822,14 +813,17 @@ mod tests {
     #[test]
     fn base_luaurc_holds_the_settings() {
         let root = std::env::temp_dir().join("evi-luaurc-project");
+        let src_dirs = vec![PathBuf::from("src")];
         let mut config = AnalyzeConfig::default();
-        let path = resolved_base_luaurc(&config, &root).unwrap().unwrap();
+        let path = resolved_base_luaurc(&config, &root, &src_dirs)
+            .unwrap()
+            .unwrap();
         assert_eq!(
             fs::read_to_string(&path).unwrap(),
             "{\"languageMode\":\"strict\"}"
         );
         assert_eq!(
-            resolved_base_luaurc(&config, Path::new("elsewhere")).unwrap(),
+            resolved_base_luaurc(&config, Path::new("elsewhere"), &src_dirs).unwrap(),
             Some(path)
         );
 
@@ -840,7 +834,7 @@ mod tests {
         )
         .unwrap();
         let luaurc: serde_json::Value =
-            serde_json::from_str(&luaurc_contents(&config, &root).unwrap()).unwrap();
+            serde_json::from_str(&luaurc_contents(&config, &root, &src_dirs).unwrap()).unwrap();
         let lib = root.join("src/lib").display().to_string();
         assert_eq!(
             luaurc,
@@ -861,7 +855,7 @@ mod tests {
                 base_luaurc: Some(PathBuf::from(file)),
                 ..Default::default()
             };
-            resolved_base_luaurc(&config, Path::new("game")).unwrap()
+            resolved_base_luaurc(&config, Path::new("game"), &[]).unwrap()
         };
         assert_eq!(resolve(""), None);
         assert_eq!(resolve("custom.luaurc"), Some("game/custom.luaurc".into()));

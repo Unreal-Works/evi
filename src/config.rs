@@ -15,6 +15,10 @@ pub const DEFAULT_CONFIG_FILE: &str = "evi.toml";
 pub struct EviConfig {
     /// The project's files, and its place on Roblox.
     pub project: ProjectConfig,
+    /// Require aliases for Studio and analysis, such as `utils = "modules/utils"`.
+    /// Folders inside `src_dirs` and installed Wally packages are added
+    /// automatically under their own names.
+    pub aliases: BTreeMap<String, String>,
     /// How `evi dev` opens Roblox Studio.
     pub studio: StudioConfig,
     /// The server that Studio connects to in `evi dev`.
@@ -761,10 +765,21 @@ pub struct AnalyzeConfig {
 }
 
 /// Everything that luau-lsp needs to know.
-#[derive(Debug, Clone, Default)]
+#[derive(Debug, Clone)]
 pub struct LuauLspConfig {
     pub tool: ToolEntry,
     pub settings: AnalyzeConfig,
+    pub src_dirs: Vec<PathBuf>,
+}
+
+impl Default for LuauLspConfig {
+    fn default() -> Self {
+        Self {
+            tool: ToolEntry::default(),
+            settings: AnalyzeConfig::default(),
+            src_dirs: ProjectConfig::default().src_dirs,
+        }
+    }
 }
 
 /// How to run a tool. What it does is up to the section of its command.
@@ -791,10 +806,19 @@ impl Default for ToolEntry {
 }
 
 impl EviConfig {
+    /// Configured aliases from `[aliases]` and `[analyze].aliases`, with
+    /// `[aliases]` taking precedence when both define the same name.
+    pub fn configured_aliases(&self) -> BTreeMap<String, String> {
+        crate::aliases::merge_configured(&self.aliases, &self.analyze.aliases)
+    }
+
     pub fn luau_lsp(&self) -> LuauLspConfig {
+        let mut settings = self.analyze.clone();
+        settings.aliases = self.configured_aliases();
         LuauLspConfig {
             tool: self.tools.luau_lsp.clone(),
-            settings: self.analyze.clone(),
+            settings,
+            src_dirs: self.project.src_dirs.clone(),
         }
     }
 
