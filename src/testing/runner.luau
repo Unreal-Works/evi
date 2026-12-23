@@ -9,7 +9,7 @@ local HttpService = game:GetService("HttpService")
 local RunService = game:GetService("RunService")
 local StudioTestService = game:GetService("StudioTestService")
 
-local support = game:GetService("ServerStorage"):WaitForChild("EviTest")
+local support = game:GetService("ServerStorage"):WaitForChild("EviTest") :: any
 local options = HttpService:JSONDecode(support.Options.Value)
 
 local pathOf: { [Instance]: string } = {}
@@ -70,13 +70,14 @@ function CoreScriptSyncService:GetScriptFilePath(instance: Instance): string
 end
 
 -- Read by the service lookup that evi hooks in Jest's packages.
+-- selene: allow(global_usage)
 _G.__EVI_TEST_SERVICES = {
 	CoreScriptSyncService = CoreScriptSyncService,
 	FileSystemService = FileSystemService,
 }
 
 -- Roblox stops a script that goes too long without a yield, by default 10 seconds.
-game:GetService("ScriptContext"):SetTimeout(options.scriptTimeout)
+(game:GetService("ScriptContext") :: any):SetTimeout(options.scriptTimeout)
 
 -- Jest only yields between files, so without a break now and then, that would be the limit for all
 -- tests of a file together.
@@ -185,6 +186,7 @@ local function titlesOf(testOrHook: any): { string }
 end
 
 -- Wrapped around the functions with which Jest runs a file, and a test or hook.
+-- selene: allow(global_usage)
 _G.__EVI_TEST_WRAPPERS = {
 	runTest = function(runTest)
 		return function(file: ModuleScript, ...)
@@ -214,7 +216,7 @@ _G.__EVI_TEST_WRAPPERS = {
 					return results[2]
 				end
 				-- Jest passes `done` to functions with more than one parameter.
-				local takesDone = debug.info(fn, "a") > 1
+				local takesDone = (debug.info :: any)(fn, "a") > 1
 				local watched = setmetatable({
 					fn = if takesDone
 						then function(context, done)
@@ -295,9 +297,7 @@ local function run()
 			path = file.testFilePath,
 			project = if file.displayName then file.displayName.name else nil,
 			-- Set when the file itself failed to load or run.
-			error = if file.testExecError
-				then file.failureMessage or describe(file.testExecError)
-				else nil,
+			error = if file.testExecError then file.failureMessage or describe(file.testExecError) else nil,
 			duration = if file.perfStats then file.perfStats.runtime else nil,
 			tests = tests,
 		})
@@ -316,6 +316,7 @@ local function run()
 		},
 		written = written,
 		removed = keys(removed),
+		-- selene: allow(global_usage)
 		coverage = _G.__EVI_COVERAGE,
 	}
 end
@@ -326,6 +327,7 @@ local function toValidUtf8(value: any): any
 	if type(value) == "string" then
 		local _, invalid = utf8.len(value)
 		while invalid do
+			-- selene: allow(bad_string_escape)
 			value = string.sub(value, 1, invalid - 1) .. "\u{FFFD}" .. string.sub(value, invalid + 1)
 			_, invalid = utf8.len(value)
 		end
