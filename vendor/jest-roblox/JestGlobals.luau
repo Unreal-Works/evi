@@ -5,24 +5,26 @@
 -- test. The types are for editors and `evi analyze`, which evi points at this
 -- file. They restate those of Jest Roblox's own packages in one place.
 
-type Callable<F, T = {}> = typeof(setmetatable({} :: T, {} :: { __call: F }))
-
 type TestBody = (...any) -> ...any
 type Block = () -> ()
 
-type DefineTest = (self: any, name: string, body: TestBody, timeout: number?) -> ()
+-- Functions with fields. Each spells out its metatable, because the old type
+-- solver can't read one that is built from type parameters.
+type DefineTest = { __call: (self: any, name: string, body: TestBody, timeout: number?) -> () }
 type EachTest = (...any) -> (name: string, body: TestBody, timeout: number?) -> ()
-type Test = Callable<DefineTest, { each: EachTest }>
-export type It = Callable<
-	DefineTest,
-	{ each: EachTest, only: Test, skip: Test, todo: (name: string) -> () }
->
+type Test = typeof(setmetatable({} :: { each: EachTest }, {} :: DefineTest))
+export type It = typeof(setmetatable(
+	{} :: { each: EachTest, only: Test, skip: Test, todo: (name: string) -> () },
+	{} :: DefineTest
+))
 
-type DefineBlock = (self: any, name: string, block: Block) -> ()
+type DefineBlock = { __call: (self: any, name: string, block: Block) -> () }
 type EachBlock = (...any) -> (name: string, block: (...any) -> ()) -> ()
-type Describable = Callable<DefineBlock, { each: EachBlock }>
-export type Describe =
-	Callable<DefineBlock, { each: EachBlock, only: Describable, skip: Describable }>
+type Describable = typeof(setmetatable({} :: { each: EachBlock }, {} :: DefineBlock))
+export type Describe = typeof(setmetatable(
+	{} :: { each: EachBlock, only: Describable, skip: Describable },
+	{} :: DefineBlock
+))
 
 export type Matchers = {
 	never: Matchers,
@@ -88,21 +90,27 @@ type AsymmetricMatchers = {
 	stringMatching: (any) -> any,
 }
 
-export type Expect =
-	Callable<(self: any, actual: any) -> Matchers>
-	& AsymmetricMatchers
-	& {
+export type Expect = typeof(setmetatable(
+	{} :: {
 		addSnapshotSerializer: (any) -> (),
 		any: (any) -> any,
 		anything: () -> any,
+		arrayContaining: ({ any }) -> any,
 		assertions: (number) -> (),
+		callable: () -> any,
+		closeTo: (number, precision: number?) -> any,
 		extend: ({ [string]: (...any) -> any }) -> (),
 		getState: () -> any,
 		hasAssertions: () -> (),
 		never: AsymmetricMatchers,
 		nothing: () -> any,
+		objectContaining: ({ [any]: any }) -> any,
 		setState: (any) -> (),
-	}
+		stringContaining: (string) -> any,
+		stringMatching: (any) -> any,
+	},
+	{} :: { __call: (self: any, actual: any) -> Matchers }
+))
 
 type ModuleName = ModuleScript | string
 

@@ -168,3 +168,74 @@ fn accepts_the_old_check_setting() {
     );
     passes(&project, &["check"]);
 }
+
+/// Uses what the types of the bundled Jest offer.
+const USES_JEST: &str = r#"--!strict
+local ReplicatedStorage = game:GetService("ReplicatedStorage")
+local JestGlobals = require(ReplicatedStorage.Jest.JestGlobals)
+
+local describe = JestGlobals.describe
+local expect = JestGlobals.expect
+local it = JestGlobals.it
+local jest = JestGlobals.jest
+
+JestGlobals.beforeEach(function()
+	jest.useFakeTimers()
+end)
+
+describe("counting", function()
+	it("adds", function()
+		expect(1 + 1).toBe(2)
+		expect(0.1 + 0.2).never.toBeCloseTo(0.4, 5)
+		expect({ 1 }).toEqual(expect.arrayContaining({ expect.any("number") }))
+	end, 1000)
+
+	it.each({ { 1, 2 }, { 2, 3 } })("adds one to %d", function(before: number, after: number)
+		expect(before + 1).toBe(after)
+	end)
+	it.skip("skips", function() end)
+	it.todo("subtracts")
+	JestGlobals.xit("skips as well", function() end)
+
+	it("mocks", function()
+		local mock, call = jest.fn(function(count: number)
+			return count
+		end)
+		call(1)
+		expect(mock).toHaveBeenCalledWith(1)
+	end)
+end)
+
+describe.skip("skipped", function() end)
+describe.each({ 1, 2 })("each %d", function() end)
+expect.extend({})
+"#;
+
+#[test]
+fn both_type_solvers_understand_the_bundled_jest() {
+    let project = project();
+    let config = project.read("evi.toml");
+    let line = "it(\"adds\"";
+    let mistakes = [
+        USES_JEST.replacen(line, "it(5", 1),
+        USES_JEST.replacen("1000)", "\"soon\")", 1),
+        USES_JEST.replacen(".toBe(2)", ".toBeTwo(2)", 1),
+        USES_JEST.replacen("it.skip(", "it.jump(", 1),
+        USES_JEST.replacen("describe(\"counting\"", "describe(nil", 1),
+    ];
+    for solver in ["old", "new"] {
+        project.write(
+            "evi.toml",
+            config.replace(
+                "[tools.luau_lsp]\n",
+                &format!("[tools.luau_lsp]\nsolver = \"{solver}\"\n"),
+            ),
+        );
+        project.write("src/shared/Count.spec.luau", USES_JEST);
+        passes(&project, &["analyze"]);
+        for mistake in &mistakes {
+            project.write("src/shared/Count.spec.luau", mistake);
+            fails(&project, &["analyze"], "Count.spec.luau");
+        }
+    }
+}
