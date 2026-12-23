@@ -38,6 +38,24 @@ changes to `wally.toml`. The packages land in `Packages`, `ServerPackages` and
 }
 ```
 
+## Their types
+
+After `evi sync`, the types that a package exports are there for your code too:
+
+```luau
+local Vide = require(ReplicatedStorage.Packages.Vide)
+
+local count: Vide.Source<number> = Vide.source(0)
+```
+
+You don't need wally-package-types. evi says so when it can't read all the types of a
+package. The package itself still works then.
+
+A generic type can have a default, such as `Item<T = Options>`. If `Options` isn't
+exported, the default is lost and `Item` always needs its type in the `<>`.
+
+`evi tool wally install` is plain Wally and leaves the types out.
+
 ## Update them
 
 `wally.lock` holds the exact versions. Commit it.

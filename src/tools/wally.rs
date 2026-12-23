@@ -17,6 +17,7 @@ use structopt::StructOpt;
 use toml_edit::{DocumentMut, Item, Table, value};
 
 use crate::config::ToolEntry;
+use crate::tools::package_types;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum DependencySection {
@@ -362,6 +363,11 @@ fn find_in_other_section(
 }
 
 fn sync_in_dir(project_path: &Path, locked: bool) -> Result<()> {
+    install_in_dir(project_path, locked)?;
+    package_types::export(project_path)
+}
+
+fn install_in_dir(project_path: &Path, locked: bool) -> Result<()> {
     if !locked {
         return InstallSubcommand {
             project_path: project_path.to_path_buf(),
