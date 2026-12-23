@@ -62,6 +62,22 @@ fn formats_with_the_settings() {
 }
 
 #[test]
+fn formats_again_only_after_a_change() {
+    let project = Project::new();
+    project.write(FILE, "local   a = 1\nreturn a\n");
+    fails(&project, &["fmt", "--check"], "unformatted");
+    fails(&project, &["fmt", "--check"], "unformatted");
+    passes(&project, &["fmt"]);
+    passes(&project, &["fmt", "--check"]);
+    passes(&project, &["fmt", "--check"]);
+
+    project.write(FILE, "local   b = 1\nreturn b\n");
+    fails(&project, &["fmt", "--check"], "unformatted");
+    project.write(FILE, "local a = 1\nreturn a\n");
+    passes(&project, &["fmt", "--check"]);
+}
+
+#[test]
 fn lints_with_the_settings() {
     let project = Project::new();
     project.write(FILE, "local a = 1\nlocal a = 2\nreturn a + mine\n");

@@ -63,6 +63,7 @@ impl Project {
             .args(args)
             .current_dir(self.root.join("game"))
             .env("RUSTUDIO_CONTENT_DIR", self.root.join("content"))
+            .env("XDG_CACHE_HOME", self.root.join("cache"))
             .env("NO_COLOR", "1")
             .env("EVI_SKIP_LAUNCHER", "1")
             .env_remove("ROBLOX_API_KEY")

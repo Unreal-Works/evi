@@ -1,3 +1,4 @@
+mod formatted;
 pub mod luau_lsp;
 pub mod package_types;
 pub mod rojo;

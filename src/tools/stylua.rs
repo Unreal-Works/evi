@@ -13,6 +13,7 @@ use walkdir::WalkDir;
 
 use crate::config::{StyleSections, ToolEntry};
 use crate::diagnostics::{self, Diagnostic, FileId, Label, Reporter, Summary};
+use crate::tools::formatted::Formatted;
 use crate::{parallel, tools};
 
 const CONFIG_FILES: &[&str] = &["stylua.toml", ".stylua.toml"];
@@ -59,17 +60,24 @@ pub fn run_with_summaries(
         .collect();
     let total_files = files.len();
     let mut changed_files = 0usize;
+    let mut known = Formatted::load(&config);
 
     // Formatting is nearly all of the work. Reporting and writing stay in order.
     let results = parallel::map(&files, |file_path| {
         let source = fs::read_to_string(file_path)
             .with_context(|| format!("failed to read {}", file_path.display()))?;
+        let hash = known.hash(&source);
+        if known.contains(file_path, &hash) {
+            return Ok(None);
+        }
         let formatted = format_code(&source, config, None, OutputVerification::None);
-        anyhow::Ok((source, formatted))
+        anyhow::Ok(Some((source, hash, formatted)))
     });
 
     for (file_path, result) in files.iter().zip(results) {
-        let (source, formatted) = result?;
+        let Some((source, hash, formatted)) = result? else {
+            continue;
+        };
         let file_id = reporter.add_file(file_path, source);
         let source = reporter.source(file_id);
 
@@ -93,6 +101,7 @@ pub fn run_with_summaries(
         };
 
         if formatted == source {
+            known.insert(file_path, hash);
             continue;
         }
         if check {
@@ -104,6 +113,8 @@ pub fn run_with_summaries(
                 .with_context(|| format!("failed to write {}", file_path.display()))?;
         }
     }
+
+    known.save();
 
     if !check {
         tracing::debug!(changed = changed_files, files = total_files, "formatted");

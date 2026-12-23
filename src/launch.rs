@@ -174,6 +174,11 @@ fn state_dir() -> PathBuf {
     if let Some(dir) = env::var_os("XDG_RUNTIME_DIR").filter(|v| !v.is_empty()) {
         return PathBuf::from(dir).join("evi");
     }
+    cache_dir()
+}
+
+/// Folder for what evi can always make again.
+pub fn cache_dir() -> PathBuf {
     #[cfg(windows)]
     if let Some(dir) = env::var_os("LOCALAPPDATA").filter(|v| !v.is_empty()) {
         return PathBuf::from(dir).join("evi");

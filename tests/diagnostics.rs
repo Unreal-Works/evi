@@ -8,6 +8,7 @@ use std::process::Command;
 fn diagnostics(args: &[&str]) -> Vec<String> {
     let output = Command::new(env!("CARGO_BIN_EXE_evi"))
         .env("EVI_SKIP_LAUNCHER", "1")
+        .env("XDG_CACHE_HOME", env!("CARGO_TARGET_TMPDIR"))
         .args(args)
         .current_dir(Path::new(env!("CARGO_MANIFEST_DIR")).join("examples/diagnostics"))
         .env("NO_COLOR", "1")
