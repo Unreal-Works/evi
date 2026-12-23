@@ -68,6 +68,8 @@ paths. See [Test](test.md).
 - `--timeout <SECONDS>`: stop after this long, instead of `test.timeout`.
 - `--script-timeout <SECONDS>`: stop a test that goes this long without a yield, instead of
   `test.script_timeout`.
+- `-j`, `--workers <COUNT>`: number of Rustudio workers to run in parallel. Defaults to
+  automatic sharding for larger suites.
 
 ## evi check
 

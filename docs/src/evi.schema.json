@@ -922,11 +922,6 @@
           "description": "Where `evi build` writes.",
           "type": "string"
         },
-        "name": {
-          "default": "roblox-project",
-          "description": "Name of the project.",
-          "type": "string"
-        },
         "place_file": {
           "description": "What `evi dev` opens instead of `build_output`.",
           "type": "string"
@@ -1149,6 +1144,12 @@
           "description": "Seconds of Play before the run is stopped.",
           "format": "float",
           "type": "number"
+        },
+        "workers": {
+          "description": "Number of Rustudio workers to run in parallel. Leave unset to choose automatically.",
+          "format": "uint",
+          "minimum": 0,
+          "type": "integer"
         }
       },
       "type": "object"

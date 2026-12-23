@@ -26,7 +26,6 @@ or [Tombi](https://marketplace.visualstudio.com/items?itemName=tombi-toml.tombi)
 
 ```toml
 [project]
-name = "roblox-project"
 rojo_project = "default.project.json"
 
 # The sourcemap for analysis when there is no Rojo project to make one from
@@ -356,6 +355,9 @@ script_timeout = 30
 
 # Also run the game's own scripts
 run_scripts = false
+
+# Number of Rustudio workers to run in parallel (unset chooses automatically)
+# workers = 4
 
 [test.coverage]
 enabled = false

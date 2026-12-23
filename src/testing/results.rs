@@ -1,6 +1,6 @@
 //! What the runner reports.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::fmt;
 
 use serde::Deserialize;
@@ -152,6 +152,58 @@ impl Results {
     pub fn tests(&self) -> impl Iterator<Item = &Test> {
         self.files.iter().flat_map(|file| &file.tests)
     }
+
+    /// Combine results from several parallel workers into one deterministic report.
+    pub fn merge(parts: Vec<Results>, order: &HashMap<String, usize>) -> Self {
+        let mut merged = Self::default();
+        let mut removed_seen = HashSet::new();
+
+        for part in parts {
+            merged.files.extend(part.files);
+            merged.snapshots.added += part.snapshots.added;
+            merged.snapshots.updated += part.snapshots.updated;
+            merged.snapshots.matched += part.snapshots.matched;
+            merged.snapshots.unmatched += part.snapshots.unmatched;
+            merged.snapshots.obsolete += part.snapshots.obsolete;
+            merged.snapshots.removed += part.snapshots.removed;
+            merged.written.extend(part.written);
+            for path in part.removed {
+                if removed_seen.insert(path.clone()) {
+                    merged.removed.push(path);
+                }
+            }
+            for (path, hits) in part.coverage {
+                merge_hits(merged.coverage.entry(path).or_default(), hits);
+            }
+        }
+
+        merged.files.sort_by(|a, b| {
+            let a_rank = order.get(&a.path).copied().unwrap_or(usize::MAX);
+            let b_rank = order.get(&b.path).copied().unwrap_or(usize::MAX);
+            a_rank.cmp(&b_rank).then_with(|| a.path.cmp(&b.path))
+        });
+        merged
+    }
+}
+
+fn merge_hits(target: &mut Hits, other: Hits) {
+    add_counts(&mut target.s, &other.s);
+    add_counts(&mut target.f, &other.f);
+    if target.b.len() < other.b.len() {
+        target.b.resize_with(other.b.len(), Vec::new);
+    }
+    for (slot, arms) in target.b.iter_mut().zip(other.b.iter()) {
+        add_counts(slot, arms);
+    }
+}
+
+fn add_counts(target: &mut Vec<f64>, other: &[f64]) {
+    if target.len() < other.len() {
+        target.resize(other.len(), 0.0);
+    }
+    for (slot, count) in target.iter_mut().zip(other.iter()) {
+        *slot += *count;
+    }
 }
 
 #[cfg(test)]
@@ -200,5 +252,48 @@ mod tests {
             };
             assert_eq!(running.to_string(), expected);
         }
+    }
+
+    #[test]
+    fn merges_parallel_worker_results_deterministically() {
+        let a: Report = serde_json::from_str(
+            r#"{ "results": {
+                "files": [{ "path": "src/b.spec.luau", "tests": [{ "title": "b", "status": "passed" }] }],
+                "snapshots": { "matched": 2, "added": 1 },
+                "written": { "src/__snapshots__/b.spec.snap.luau": "b" },
+                "removed": ["src/__snapshots__/old.snap.luau"],
+                "coverage": { "src/lib.luau": { "s": [1, 0], "f": [1], "b": [[1, 0]] } }
+            } }"#,
+        )
+        .unwrap();
+        let b: Report = serde_json::from_str(
+            r#"{ "results": {
+                "files": [{ "path": "src/a.spec.luau", "tests": [{ "title": "a", "status": "passed" }] }],
+                "snapshots": { "matched": 1, "updated": 1 },
+                "written": { "src/__snapshots__/a.spec.snap.luau": "a" },
+                "removed": ["src/__snapshots__/old.snap.luau"],
+                "coverage": { "src/lib.luau": { "s": [2, 3], "f": [0], "b": [[0, 2]] } }
+            } }"#,
+        )
+        .unwrap();
+        let (Report::Results(a), Report::Results(b)) = (a, b) else {
+            panic!("expected results");
+        };
+        let order = HashMap::from([
+            ("src/a.spec.luau".to_string(), 0),
+            ("src/b.spec.luau".to_string(), 1),
+        ]);
+        let merged = Results::merge(vec![a, b], &order);
+        let paths: Vec<_> = merged.files.iter().map(|f| f.path.as_str()).collect();
+        assert_eq!(paths, ["src/a.spec.luau", "src/b.spec.luau"]);
+        assert_eq!(merged.snapshots.matched, 3);
+        assert_eq!(merged.snapshots.added, 1);
+        assert_eq!(merged.snapshots.updated, 1);
+        assert_eq!(merged.written.len(), 2);
+        assert_eq!(merged.removed, ["src/__snapshots__/old.snap.luau"]);
+        let cov = &merged.coverage["src/lib.luau"];
+        assert_eq!(cov.s, [3.0, 3.0]);
+        assert_eq!(cov.f, [1.0]);
+        assert_eq!(cov.b, [[1.0, 2.0]]);
     }
 }

@@ -12,9 +12,11 @@ pub mod place;
 mod results;
 pub mod style;
 
+use std::collections::HashMap;
 use std::fs;
 use std::io::{self, Write as _};
 use std::path::{Path, PathBuf};
+use std::thread;
 use std::time::Instant;
 
 use anyhow::{Context, Result, anyhow, bail};
@@ -22,7 +24,7 @@ use anyhow::{Context, Result, anyhow, bail};
 use crate::commands;
 use crate::config::EviConfig;
 use crate::diagnostics::{Severity, emit_message};
-use crate::rustudio::{self, RunOptions, RunOutcome, Side};
+use crate::rustudio::{self, RunOptions, RunOutcome, ScriptRun, Side};
 use crate::testing::jest::{Choice, RunnerOptions};
 use crate::testing::output::Timing;
 use crate::testing::place::Place;
@@ -30,6 +32,17 @@ use crate::testing::results::{Report, Results};
 use crate::tools::ToolExitError;
 
 const RUNNER: &str = include_str!("runner.luau");
+
+/// Minimum number of test files before automatic sharding spawns extra
+/// Rustudio workers. Below this, extra process startup outweighs parallelism.
+const AUTO_SHARD_MIN_FILES: usize = 6;
+
+/// Target number of test files per worker when choosing worker count automatically.
+const AUTO_FILES_PER_WORKER: usize = 3;
+
+/// Upper bound on automatic workers so high-core machines do not spawn
+/// dozens of Rustudio processes unless explicitly requested.
+const AUTO_MAX_WORKERS: usize = 8;
 
 /// Seconds that the runner gets to report a timeout before Rustudio stops the
 /// run, on top of how long a script can keep it waiting.
@@ -62,6 +75,9 @@ pub fn run(config: &EviConfig, args: &TestArgs) -> Result<()> {
     if settings.script_timeout.is_nan() || settings.script_timeout <= 0.0 {
         bail!("the script timeout must be a positive number of seconds");
     }
+    if settings.workers == Some(0) {
+        bail!("test.workers must be at least 1");
+    }
     // The runner can't end the run while a script keeps it waiting.
     let script_timeout = settings.script_timeout.min(settings.timeout);
     // Fail before building when there is nothing to run the tests in.
@@ -89,11 +105,8 @@ pub fn run(config: &EviConfig, args: &TestArgs) -> Result<()> {
             coverage::instrument_place(&mut place, &settings.coverage, &config.project.src_dirs)
         })
         .transpose()?;
-    if !settings.run_scripts {
-        jest::disable_scripts(&mut place);
-    }
     let jest = jest::install(&mut place, &choice, &settings.jest_path)?;
-    let options = RunnerOptions {
+    let mut options = RunnerOptions {
         test_name_pattern: args
             .test_name_pattern
             .as_ref()
@@ -112,52 +125,49 @@ pub fn run(config: &EviConfig, args: &TestArgs) -> Result<()> {
         ci: args.ci,
         timeout: settings.timeout,
         script_timeout,
+        skip_dependencies: false,
     };
-    jest::add_support(&mut place, jest, &options)?;
-    if style::Style::stderr().color {
-        jest::enable_colors(&mut place);
-    }
+    let support = jest::add_support(
+        &mut place,
+        jest,
+        &mut options,
+        !settings.run_scripts,
+        style::Style::stderr().color,
+    )?;
+    let shards = if support.has_custom_configs || !support.search_source_hooked {
+        None
+    } else {
+        plan_shards(&place, &args.filters, settings.workers)?
+    };
+    let file_order: HashMap<String, usize> = place
+        .files()
+        .enumerate()
+        .map(|(index, (path, _))| (path.to_string(), index))
+        .collect();
     let names = place.files_by_full_name();
     let place_path = work_dir.0.join("test.rbxl");
     place.save(&place_path)?;
 
     let build = started.elapsed();
-    let mut run = rustudio::run_source(
-        &config.rustudio,
-        &RunOptions {
-            place: place_path,
-            script: PathBuf::from("evi test"),
-            side: Side::Server,
-            timeout: settings.timeout + script_timeout + TIMEOUT_GRACE,
-            render: false,
-            verbose: args.verbose,
-        },
-        RUNNER,
+    let run_options = RunOptions {
+        place: place_path,
+        script: PathBuf::from("evi test"),
+        side: Side::Server,
+        timeout: settings.timeout + script_timeout + TIMEOUT_GRACE,
+        render: false,
+        server_only: !settings.run_scripts,
+        verbose: args.verbose,
+    };
+    let workers = shards.as_ref().map_or(1, Vec::len);
+    let results = run_workers(
+        config,
+        &run_options,
+        shards.as_deref(),
+        &file_order,
+        settings.timeout,
+        args.verbose,
     )?;
     let rustudio = started.elapsed() - build;
-    run.map_output(output::clean_output);
-    let report = match &run.outcome {
-        RunOutcome::EndedByScript(value) => serde_json::from_str(value)
-            .context("a test ended the run early with StudioTestService:EndTest"),
-        RunOutcome::ScriptFailed(message) => Err(anyhow!("the test runner failed: {message}")),
-        RunOutcome::TimedOut => Err(timed_out(settings.timeout, "")),
-        RunOutcome::Passed | RunOutcome::OutputErrors(_) => {
-            Err(anyhow!("the test runner ended without results"))
-        }
-    };
-    let has_results = matches!(report, Ok(Report::Results(_)));
-    output::print_game_output(run.output(args.verbose).filter(|(_, text)| {
-        // The results say which test it was.
-        args.verbose || !has_results || !output::is_stopped_test(text)
-    }));
-    let report = report?;
-    let results = match report {
-        Report::Results(results) => results,
-        Report::Error(message) => bail!("Jest could not run: {}", style::strip_ansi(&message)),
-        Report::TimedOut(running) => {
-            return Err(timed_out(settings.timeout, &format!(": {running}")));
-        }
-    };
 
     save_snapshots(&results, &place)?;
     if results.files.is_empty() && args.pass_with_no_tests {
@@ -177,6 +187,7 @@ pub fn run(config: &EviConfig, args: &TestArgs) -> Result<()> {
         total: started.elapsed(),
         build,
         rustudio,
+        workers,
     };
     output::print(&results, &names, args.verbose, timing);
 
@@ -211,25 +222,255 @@ fn timed_out(seconds: f32, running: &str) -> anyhow::Error {
     )
 }
 
-/// Build the project into `work_dir`, leaving its normal build output alone.
+/// Build the project into memory when using built-in Rojo, falling back to
+/// intermediate files in `work_dir` when a custom Rojo binary or extra args
+/// are configured.
 fn build_place(
     config: &EviConfig,
     project: Option<&Path>,
     work_dir: &Path,
     verbose: bool,
 ) -> Result<Place> {
-    let built = work_dir.join("built.rbxl");
-    let sourcemap = work_dir.join("sourcemap.json");
-    commands::quietly(verbose, || {
-        commands::build(config, project, Some(&built), &[])?;
-        commands::full_sourcemap(config, project, &sourcemap)
-    })?;
-    let mut place = Place::open(&built)?;
+    if !config.tools.rojo.enabled {
+        bail!("tool 'rojo' is disabled in evi.toml");
+    }
+    let place = if config.tools.rojo.bin.is_none() && config.tools.rojo.args.is_empty() {
+        let project_root = std::env::current_dir().context("failed to get working directory")?;
+        let alias_hook = crate::aliases::tree_hook(
+            project_root,
+            config.project.src_dirs.clone(),
+            config.configured_aliases(),
+        );
+        let project_path = project.unwrap_or(&config.project.rojo_project);
+        commands::quietly(verbose, || {
+            Place::build_in_memory(project_path, Some(alias_hook))
+        })?
+    } else {
+        let built = work_dir.join("built.rbxl");
+        let sourcemap = work_dir.join("sourcemap.json");
+        commands::quietly(verbose, || {
+            commands::build(config, project, Some(&built), &[])?;
+            commands::full_sourcemap(config, project, &sourcemap)
+        })?;
+        let mut place = Place::open(&built)?;
+        place.attach_sourcemap(&sourcemap)?;
+        place
+    };
     if place.dom.root().children().is_empty() {
         bail!("the project builds an empty place, so there is nothing to test");
     }
-    place.attach_sourcemap(&sourcemap)?;
     Ok(place)
+}
+
+fn run_workers(
+    config: &EviConfig,
+    options: &RunOptions,
+    shards: Option<&[Vec<String>]>,
+    file_order: &HashMap<String, usize>,
+    timeout: f32,
+    verbose: bool,
+) -> Result<Results> {
+    let Some(shards) = shards else {
+        let run = rustudio::run_source(&config.rustudio, options, RUNNER)?;
+        return finish_worker(run, timeout, verbose);
+    };
+
+    tracing::debug!(workers = shards.len(), "running test shards in parallel");
+    let runs: Vec<Result<ScriptRun>> = thread::scope(|scope| {
+        let handles: Vec<_> = shards
+            .iter()
+            .map(|shard| {
+                let source = shard_runner(shard);
+                scope.spawn(move || rustudio::run_source(&config.rustudio, options, &source))
+            })
+            .collect();
+        handles
+            .into_iter()
+            .map(|handle| {
+                handle
+                    .join()
+                    .map_err(|_| anyhow!("a test worker panicked"))?
+            })
+            .collect()
+    });
+
+    let mut parts = Vec::with_capacity(runs.len());
+    let mut first_error = None;
+    for run in runs {
+        match run.and_then(|run| finish_worker(run, timeout, verbose)) {
+            Ok(results) => parts.push(results),
+            Err(err) => {
+                if first_error.is_none() {
+                    first_error = Some(err);
+                }
+            }
+        }
+    }
+    if let Some(err) = first_error {
+        return Err(err);
+    }
+    Ok(Results::merge(parts, file_order))
+}
+
+fn finish_worker(mut run: ScriptRun, timeout: f32, verbose: bool) -> Result<Results> {
+    run.map_output(output::clean_output);
+    let report = match &run.outcome {
+        RunOutcome::EndedByScript(value) => serde_json::from_str(value)
+            .context("a test ended the run early with StudioTestService:EndTest"),
+        RunOutcome::ScriptFailed(message) => Err(anyhow!("the test runner failed: {message}")),
+        RunOutcome::TimedOut => Err(timed_out(timeout, "")),
+        RunOutcome::Passed | RunOutcome::OutputErrors(_) => {
+            Err(anyhow!("the test runner ended without results"))
+        }
+    };
+    let has_results = matches!(report, Ok(Report::Results(_)));
+    output::print_game_output(run.output(verbose).filter(|(_, text)| {
+        // The results say which test it was.
+        verbose || !has_results || !output::is_stopped_test(text)
+    }));
+    match report? {
+        Report::Results(results) => Ok(results),
+        Report::Error(message) => bail!("Jest could not run: {}", style::strip_ansi(&message)),
+        Report::TimedOut(running) => Err(timed_out(timeout, &format!(": {running}"))),
+    }
+}
+
+fn shard_runner(shard: &[String]) -> String {
+    let mut out = String::from("_G.__EVI_TEST_SHARD = {");
+    for path in shard {
+        let escaped = serde_json::to_string(path).expect("path serializes as JSON string");
+        out.push('[');
+        out.push_str(&escaped);
+        out.push_str("]=true,");
+    }
+    out.push_str("}\n");
+    out.push_str(RUNNER);
+    out
+}
+
+/// Split default-config test files across workers balanced by file size.
+/// Returns `None` when a single worker should run everything.
+fn plan_shards(
+    place: &Place,
+    filters: &[String],
+    requested_workers: Option<usize>,
+) -> Result<Option<Vec<Vec<String>>>> {
+    if requested_workers == Some(1) {
+        return Ok(None);
+    }
+    let Some(candidates) = candidate_test_files(place, filters)? else {
+        return Ok(None);
+    };
+    let workers = choose_worker_count(candidates.len(), requested_workers);
+    if workers <= 1 {
+        return Ok(None);
+    }
+    Ok(Some(balance_shards(candidates, workers)))
+}
+
+fn choose_worker_count(file_count: usize, requested_workers: Option<usize>) -> usize {
+    if file_count <= 1 {
+        return 1;
+    }
+    if let Some(requested) = requested_workers {
+        return requested.min(file_count).max(1);
+    }
+    if file_count < AUTO_SHARD_MIN_FILES {
+        return 1;
+    }
+    let available = thread::available_parallelism()
+        .map_or(1, |count| count.get())
+        .min(AUTO_MAX_WORKERS);
+    file_count
+        .div_ceil(AUTO_FILES_PER_WORKER)
+        .min(available)
+        .max(1)
+}
+
+/// Assign heavier test files first to whichever shard currently holds the
+/// fewest bytes, keeping workers balanced.
+fn balance_shards(mut files: Vec<(String, usize)>, workers: usize) -> Vec<Vec<String>> {
+    files.sort_by(|a, b| b.1.cmp(&a.1).then_with(|| a.0.cmp(&b.0)));
+    let mut loads = vec![0usize; workers];
+    let mut shards: Vec<Vec<String>> = vec![Vec::new(); workers];
+    for (path, size) in files {
+        let index = (0..workers)
+            .min_by_key(|&i| (loads[i], shards[i].len()))
+            .expect("workers >= 1");
+        loads[index] += size.max(1);
+        shards[index].push(path);
+    }
+    shards.retain(|shard| !shard.is_empty());
+    shards
+}
+
+/// Find candidate test files when using Jest's default matching rules.
+/// Returns `None` if a CLI filter is a regex pattern rather than an existing
+/// file or directory, since Jest evaluates arbitrary patterns itself.
+fn candidate_test_files(place: &Place, filters: &[String]) -> Result<Option<Vec<(String, usize)>>> {
+    enum PathFilter {
+        All,
+        File(String),
+        Dir(String),
+    }
+
+    let path_filters = if filters.is_empty() {
+        Vec::new()
+    } else {
+        let mut parsed = Vec::with_capacity(filters.len());
+        let cwd = std::env::current_dir().and_then(|dir| dir.canonicalize())?;
+        for filter in filters {
+            let path = Path::new(filter);
+            if !path.exists() {
+                return Ok(None);
+            }
+            let short = place::short_path(path, &cwd);
+            if short.is_empty() {
+                parsed.push(PathFilter::All);
+            } else if path.is_dir() {
+                parsed.push(PathFilter::Dir(format!("{short}/")));
+            } else {
+                parsed.push(PathFilter::File(short));
+            }
+        }
+        parsed
+    };
+
+    let candidates = place
+        .files()
+        .filter(|(path, id)| {
+            let instance = place.get(*id);
+            instance.class.as_str() == "ModuleScript" && is_default_test_file(path)
+        })
+        .filter(|(path, _)| {
+            path_filters.is_empty()
+                || path_filters.iter().any(|filter| match filter {
+                    PathFilter::All => true,
+                    PathFilter::File(exact) => *path == exact,
+                    PathFilter::Dir(prefix) => path.starts_with(prefix),
+                })
+        })
+        .map(|(path, id)| (path.to_string(), place::source(place.get(id)).len()))
+        .collect();
+    Ok(Some(candidates))
+}
+
+/// Whether `path` matches Jest Roblox's default test discovery patterns
+/// (`*.spec`, `*.test`, or inside `__tests__`, outside dependencies and
+/// snapshots).
+fn is_default_test_file(path: &str) -> bool {
+    if jest::is_dependency(path) || path.split('/').any(|segment| segment == "__snapshots__") {
+        return false;
+    }
+    if path.split('/').any(|segment| segment == "__tests__") {
+        return true;
+    }
+    let name = path.rsplit('/').next().unwrap_or(path);
+    let stem = name
+        .strip_suffix(".luau")
+        .or_else(|| name.strip_suffix(".lua"))
+        .unwrap_or(name);
+    stem.ends_with(".spec") || stem.ends_with(".test") || matches!(stem, "spec" | "test")
 }
 
 /// A pattern that matches what any of `patterns` does. Jest's regex library only
@@ -309,5 +550,42 @@ mod tests {
         assert_eq!(path_pattern("./src/main.rs").unwrap(), "^src/main\\.rs$");
         assert_eq!(path_pattern("src/testing").unwrap(), "^src/testing/");
         assert_eq!(any_of(&["a|b".into(), "c".into()]), "(?:a|b|c)");
+    }
+
+    #[test]
+    fn default_test_file_matching_skips_deps_and_snapshots() {
+        assert!(is_default_test_file("src/a.spec.luau"));
+        assert!(is_default_test_file("src/a.test.lua"));
+        assert!(is_default_test_file("src/__tests__/helper.luau"));
+        assert!(!is_default_test_file("src/a.luau"));
+        assert!(!is_default_test_file("src/jest.config.luau"));
+        assert!(!is_default_test_file("src/__snapshots__/a.spec.snap.luau"));
+        assert!(!is_default_test_file("Packages/_Index/pkg/a.spec.luau"));
+    }
+
+    #[test]
+    fn balance_shards_spreads_heavier_files_evenly() {
+        let shards = balance_shards(
+            vec![
+                ("a.spec.luau".into(), 100),
+                ("b.spec.luau".into(), 1000),
+                ("c.spec.luau".into(), 500),
+                ("d.spec.luau".into(), 600),
+            ],
+            2,
+        );
+        assert_eq!(shards.len(), 2);
+        // 1000 + 100 = 1100 vs 600 + 500 = 1100.
+        assert_eq!(shards[0], ["b.spec.luau", "a.spec.luau"]);
+        assert_eq!(shards[1], ["d.spec.luau", "c.spec.luau"]);
+    }
+
+    #[test]
+    fn worker_count_respects_explicit_override_and_auto_threshold() {
+        assert_eq!(choose_worker_count(1, Some(4)), 1);
+        assert_eq!(choose_worker_count(3, Some(4)), 3);
+        assert_eq!(choose_worker_count(3, Some(2)), 2);
+        assert_eq!(choose_worker_count(3, None), 1);
+        assert_eq!(choose_worker_count(5, None), 1);
     }
 }

@@ -331,6 +331,10 @@ pub enum Command {
         /// Seconds that a test can go without a yield before it is stopped.
         #[arg(long)]
         script_timeout: Option<f32>,
+
+        /// Number of Rustudio workers to run in parallel. Defaults to automatic.
+        #[arg(long, short = 'j')]
+        workers: Option<usize>,
     },
 
     /// Format Luau files.

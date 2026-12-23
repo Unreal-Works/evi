@@ -382,7 +382,7 @@ mod tests {
 
     #[test]
     fn new_projects_use_it() {
-        let config = render_default_toml("demo", "default.project.json");
+        let config = render_default_toml("default.project.json");
         assert_eq!(config.lines().next(), Some(&*format!("#:schema {URL}")));
     }
 

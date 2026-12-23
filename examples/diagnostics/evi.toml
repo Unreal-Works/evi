@@ -1,7 +1,4 @@
 # Intentionally broken project for previewing evi's diagnostics output.
 
-[project]
-name = "diagnostics-showcase"
-
 [fmt]
 indent_type = "Spaces"

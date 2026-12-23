@@ -7,6 +7,11 @@ use std::io::{BufReader, BufWriter};
 use std::path::{Path, PathBuf};
 
 use anyhow::{Context, Result, bail};
+use librojo::memofs::Vfs;
+use librojo::{
+    InstanceContext, InstanceSnapshot, Project, RojoTree, TreeHook, apply_patch_set,
+    compute_patch_set, snapshot_from_vfs,
+};
 use rbx_dom_weak::types::{Ref, Variant};
 use rbx_dom_weak::{Instance, InstanceBuilder, WeakDom, ustr};
 use serde::{Deserialize, Serialize};
@@ -47,6 +52,42 @@ impl Place {
     /// Read a place or model file.
     pub fn open(path: &Path) -> Result<Self> {
         Ok(Self::from_dom(read_dom(path)?))
+    }
+
+    /// Build a Rojo project directly into memory together with its script file
+    /// paths, skipping intermediate place and sourcemap files on disk.
+    pub fn build_in_memory(project: &Path, tree_hook: Option<TreeHook>) -> Result<Self> {
+        let cwd = std::env::current_dir().context("failed to get working directory")?;
+        let project_path = if project.is_absolute() {
+            project.to_path_buf()
+        } else {
+            cwd.join(project)
+        };
+        let vfs = Vfs::new_default()?;
+        vfs.set_watch_enabled(false);
+        let start_path = vfs
+            .canonicalize(&project_path)
+            .with_context(|| format!("failed to locate {}", project.display()))?;
+        let root_project = Project::load_initial_project(&vfs, &start_path)?;
+
+        let mut tree = RojoTree::new(InstanceSnapshot::new());
+        let root_id = tree.get_root_id();
+        let instance_context =
+            InstanceContext::with_emit_legacy_scripts(root_project.emit_legacy_scripts);
+        let snapshot = snapshot_from_vfs(&instance_context, &vfs, &start_path)?;
+        let patch_set = compute_patch_set(snapshot, &tree, root_id);
+        apply_patch_set(&mut tree, patch_set);
+        if let Some(hook) = tree_hook {
+            let _ = hook(&mut tree);
+        }
+
+        let canonical_cwd = cwd.canonicalize().unwrap_or(cwd);
+        let mut files = BTreeMap::new();
+        collect_rojo_files(&tree, root_id, &canonical_cwd, &mut files);
+        Ok(Self {
+            dom: tree.into_inner(),
+            files,
+        })
     }
 
     pub fn from_dom(dom: WeakDom) -> Self {
@@ -217,6 +258,24 @@ fn pair(
     }
 }
 
+fn collect_rojo_files(tree: &RojoTree, id: Ref, cwd: &Path, files: &mut BTreeMap<String, Ref>) {
+    let Some(instance) = tree.get_instance(id) else {
+        return;
+    };
+    if is_script_class(instance.class_name().as_str())
+        && let Some(path) = instance
+            .metadata()
+            .relevant_paths
+            .iter()
+            .find(|path| is_luau(path) && path.is_file())
+    {
+        files.insert(short_path(path, cwd), id);
+    }
+    for &child in instance.children() {
+        collect_rojo_files(tree, child, cwd, files);
+    }
+}
+
 fn is_luau(path: &Path) -> bool {
     path.extension()
         .is_some_and(|extension| extension == "luau" || extension == "lua")
@@ -224,6 +283,14 @@ fn is_luau(path: &Path) -> bool {
 
 /// A path relative to `cwd` when it lies below it, with forward slashes.
 pub fn short_path(path: &Path, cwd: &Path) -> String {
+    if let Ok(short) = path.strip_prefix(cwd) {
+        let text = short.to_string_lossy();
+        return if cfg!(windows) {
+            text.replace('\\', "/")
+        } else {
+            text.into_owned()
+        };
+    }
     let canonical = path.canonicalize().unwrap_or_else(|_| path.to_path_buf());
     let short = canonical.strip_prefix(cwd).unwrap_or(&canonical);
     let text = short.to_string_lossy();

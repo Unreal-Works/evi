@@ -25,7 +25,9 @@ evi test --coverage           # table in the terminal and coverage/lcov.info
 ```
 
 Tests run on the server. The game's own scripts stay off, so that they don't get in
-the way. `--run-scripts` turns them on.
+the way. `--run-scripts` turns them on. Larger suites are sharded across parallel
+Rustudio workers automatically. Pass `-j` / `--workers` (or set `test.workers`) to pick
+a worker count directly.
 
 [examples/testing](https://github.com/Unreal-Works/evi/tree/master/examples/testing) is
 a small project to try it on.

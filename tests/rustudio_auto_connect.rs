@@ -174,7 +174,7 @@ impl DevSession {
         fs::write(
             project.join("evi.toml"),
             format!(
-                "[project]\nname = \"auto-connect\"\nbuild_output = \"build/game.rbxl\"\n\n\
+                "[project]\nbuild_output = \"build/game.rbxl\"\n\n\
                  [studio]\nauto_open = true\nauto_connect = {auto_connect}\n\
                  bin = {:?}\nargs = [{rustudio_args}]\n\n\
                  [assets]\npath = \"assets\"\noutput = \"src/assets.luau\"\n\n\

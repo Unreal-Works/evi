@@ -138,11 +138,9 @@ fn finds_files_of_a_project_file_in_another_folder() {
         .replace("\"src/", "\"../src/");
     project.write("rojo/game.project.json", nested);
     fs::remove_file(project.path("default.project.json")).expect("remove project file");
-    let config = project.read("evi.toml").replace(
-        "[project]\n",
-        "[project]\nrojo_project = \"rojo/game.project.json\"\n",
-    );
-    project.write("evi.toml", config);
+    let config = project.read("evi.toml");
+    let settings = "[project]\nrojo_project = \"rojo/game.project.json\"\n";
+    project.write("evi.toml", format!("{config}\n{settings}"));
     passes(&project, &["analyze"]);
 }
 

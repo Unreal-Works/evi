@@ -1,7 +1,4 @@
 # A small project with Jest tests. Try `evi test --coverage` in here.
 
-[project]
-name = "testing-example"
-
 [test.coverage]
 reporters = ["text", "lcov"]

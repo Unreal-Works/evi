@@ -23,6 +23,8 @@ pub struct Timing {
     pub build: Duration,
     /// Rustudio, from its start to its exit. Includes the tests.
     pub rustudio: Duration,
+    /// Number of Rustudio workers used.
+    pub workers: usize,
 }
 
 /// Say what is about to run, since the first result can take a while.
@@ -621,13 +623,22 @@ fn totals(results: &Results, style: &Style, timing: Timing) -> String {
 
     let in_tests = files.iter().filter_map(|file| file.duration).sum::<f64>() / 1000.0;
     let in_tests = Duration::try_from_secs_f64(in_tests).unwrap_or_default();
-    let phases = [
-        ("build", timing.build),
-        ("rustudio", timing.rustudio.saturating_sub(in_tests)),
-        ("tests", in_tests),
-    ]
-    .map(|(name, time)| format!("{name} {}", seconds(time)))
-    .join(", ");
+    let mut phases = vec![
+        format!("build {}", seconds(timing.build)),
+        format!(
+            "rustudio {}",
+            seconds(if timing.workers > 1 {
+                timing.rustudio
+            } else {
+                timing.rustudio.saturating_sub(in_tests)
+            })
+        ),
+        format!("tests {}", seconds(in_tests)),
+    ];
+    if timing.workers > 1 {
+        phases.push(format!("{} workers", timing.workers));
+    }
+    let phases = phases.join(", ");
     rows.push(row(
         "Duration",
         format!(
@@ -861,6 +872,7 @@ mod tests {
             total: Duration::from_millis(1500),
             build: Duration::from_millis(200),
             rustudio: Duration::from_millis(1000),
+            workers: 1,
         };
         assert_eq!(
             strip_ansi(&failures(&results, &names, &COLOR)),

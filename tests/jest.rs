@@ -657,3 +657,71 @@ fn tests_resolve_folder_and_package_aliases() {
     );
     project.evi(&["test"]).expect(0, &["Tests  1 passed (1)"]);
 }
+
+#[test]
+fn parallel_workers_merge_results_coverage_and_snapshots() {
+    if !has_rustudio() {
+        return;
+    }
+    let project = Project::new(
+        "parallel-workers",
+        &[
+            (
+                "src/shared/Ops.luau",
+                "local Ops = {}\n\nfunction Ops.add(a: number, b: number): number\n    return a + b\nend\n\n\
+                 function Ops.sub(a: number, b: number): number\n    return a - b\nend\n\nreturn Ops\n",
+            ),
+            (
+                "src/shared/Alpha.spec.luau",
+                &spec(
+                    "local Ops = require(ReplicatedStorage.Shared.Ops)\n\
+                     it(\"adds\", function()\n    \
+                         expect(Ops.add(2, 3)).toBe(5)\n    \
+                         expect({ op = \"add\", value = 5 }).toMatchSnapshot()\n\
+                     end)",
+                ),
+            ),
+            (
+                "src/shared/Beta.spec.luau",
+                &spec(
+                    "local Ops = require(ReplicatedStorage.Shared.Ops)\n\
+                     it(\"subtracts\", function()\n    \
+                         expect(Ops.sub(7, 4)).toBe(3)\n    \
+                         expect({ op = \"sub\", value = 3 }).toMatchSnapshot()\n\
+                     end)",
+                ),
+            ),
+        ],
+    );
+    let run = project.evi(&["test", "--workers", "2", "--coverage"]);
+    run.expect(
+        0,
+        &[
+            "Test Files  2 passed (2)",
+            "Tests  2 passed (2)",
+            "Snapshots  2 written (2)",
+            "2 workers",
+            "Ops.luau  |     100 |",
+        ],
+    );
+    let alpha_pos = run.text.find("src/shared/Alpha.spec.luau").unwrap();
+    let beta_pos = run.text.find("src/shared/Beta.spec.luau").unwrap();
+    assert!(
+        alpha_pos < beta_pos,
+        "files should stay sorted:\n{}",
+        run.text
+    );
+    assert!(
+        project
+            .read("src/shared/__snapshots__/Alpha.spec.snap.luau")
+            .contains("add")
+    );
+    assert!(
+        project
+            .read("src/shared/__snapshots__/Beta.spec.snap.luau")
+            .contains("sub")
+    );
+    project
+        .evi(&["test", "--workers", "2"])
+        .expect(0, &["Snapshots  2 passed (2)", "2 workers"]);
+}

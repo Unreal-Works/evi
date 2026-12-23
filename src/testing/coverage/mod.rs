@@ -185,26 +185,35 @@ pub fn instrument_place(
         );
     }
 
-    let mut files = BTreeMap::new();
-    for (path, id) in targets {
-        let source = place::source(place.get(id)).to_string();
-        match find_sites(&source) {
+    let results = crate::parallel::map(&targets, |(path, id)| {
+        let source = place::source(place.get(*id));
+        match find_sites(source) {
             Ok(sites) => {
-                place.set_property(id, "Source", instrument(&source, &path, &sites));
-                files.insert(path, sites);
+                let instrumented = instrument(source, path, &sites);
+                Ok((*id, path.clone(), sites, instrumented))
             }
             Err(errors) => {
-                // Jest reports the error itself if a test loads the file.
                 let error = &errors[0];
-                emit_message(
-                    Severity::Warning,
-                    format!(
-                        "no coverage for {path}: {}:{}: {}",
-                        error.position.line + 1,
-                        error.position.column + 1,
-                        error.message
-                    ),
-                );
+                Err(format!(
+                    "no coverage for {path}: {}:{}: {}",
+                    error.position.line + 1,
+                    error.position.column + 1,
+                    error.message
+                ))
+            }
+        }
+    });
+
+    let mut files = BTreeMap::new();
+    for result in results {
+        match result {
+            Ok((id, path, sites, instrumented)) => {
+                place.set_property(id, "Source", instrumented);
+                files.insert(path, sites);
+            }
+            Err(warning) => {
+                // Jest reports the error itself if a test loads the file.
+                emit_message(Severity::Warning, warning);
             }
         }
     }

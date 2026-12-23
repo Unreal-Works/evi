@@ -499,7 +499,7 @@ mod tests {
         fs::remove_file(&own).unwrap();
         fs::remove_file(&evi_toml).unwrap();
         fs::create_dir_all(root.join("game/src")).unwrap();
-        fs::write(nested.join("evi.toml"), "[project]\nname = \"game\"\n").unwrap();
+        fs::write(nested.join("evi.toml"), "").unwrap();
         assert_eq!(format(), None);
 
         let _ = fs::remove_dir_all(&root);

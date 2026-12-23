@@ -134,6 +134,7 @@ async fn run(cli: Cli) -> Result<()> {
             project,
             timeout,
             script_timeout,
+            workers,
         } => {
             let mut config = config;
             let settings = &mut config.test;
@@ -150,6 +151,9 @@ async fn run(cli: Cli) -> Result<()> {
             settings.run_scripts |= run_scripts;
             settings.timeout = timeout.unwrap_or(settings.timeout);
             settings.script_timeout = script_timeout.unwrap_or(settings.script_timeout);
+            if workers.is_some() {
+                settings.workers = workers;
+            }
             testing::run(
                 &config,
                 &testing::TestArgs {

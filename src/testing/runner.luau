@@ -1,3 +1,4 @@
+--!nonstrict
 -- Runs Jest in the place that `evi test` built and hands the results back as
 -- JSON through StudioTestService:EndTest.
 --
@@ -9,20 +10,59 @@ local HttpService = game:GetService("HttpService")
 local RunService = game:GetService("RunService")
 local StudioTestService = game:GetService("StudioTestService")
 
-local support = game:GetService("ServerStorage"):WaitForChild("EviTest") :: any
+local support = game:GetService("ServerStorage"):WaitForChild("EviTest")
 local options = HttpService:JSONDecode(support.Options.Value)
 
 local pathOf: { [Instance]: string } = {}
 local fileExists: { [string]: boolean } = {}
+local searchModules: { { path: string, script: ModuleScript } } = {}
+
+local function filePathOf(instance: Instance): string
+	return pathOf[instance] or (string.gsub(instance:GetFullName(), "%.", "/"))
+end
+
+local function isSkippedDefaultPath(path: string): boolean
+	return string.find(path, "_Index/", 1, true) ~= nil
+		or string.find(path, "node_modules/", 1, true) ~= nil
+		or string.find(path, "__snapshots__/", 1, true) ~= nil
+end
+
 for _, file in support.Files:GetChildren() do
 	if file.Value then
 		pathOf[file.Value] = file.Name
 		fileExists[file.Name] = true
+		if file.Value:IsA("ModuleScript") and (not options.skipDependencies or not isSkippedDefaultPath(file.Name)) then
+			table.insert(searchModules, {
+				path = file.Name,
+				script = file.Value,
+			})
+		end
 	end
 end
 
-local function filePathOf(instance: Instance): string
-	return pathOf[instance] or (string.gsub(instance:GetFullName(), "%.", "/"))
+local extraModules = support:FindFirstChild("ExtraModules")
+if extraModules then
+	for _, entry in extraModules:GetChildren() do
+		if entry:IsA("ObjectValue") and entry.Value and entry.Value:IsA("ModuleScript") then
+			table.insert(searchModules, {
+				path = filePathOf(entry.Value),
+				script = entry.Value,
+			})
+		end
+	end
+end
+
+local shard: { [string]: boolean }? = _G.__EVI_TEST_SHARD
+_G.__EVI_TEST_SEARCH_FILES = function(context: any)
+	local rootDir = context.config.rootDir
+	local allUnderGame = rootDir == game
+	local out = {}
+	for _, entry in searchModules do
+		if (not shard or shard[entry.path]) and (allUnderGame or entry.script:IsDescendantOf(rootDir)) then
+			table.insert(out, entry)
+		end
+	end
+	return out
 end
 
 -- Jest joins the path's directories with backslashes and names snapshot files
@@ -77,13 +117,13 @@ _G.__EVI_TEST_SERVICES = {
 }
 
 -- Roblox stops a script that goes too long without a yield, by default 10 seconds.
-(game:GetService("ScriptContext") :: any):SetTimeout(options.scriptTimeout)
+game:GetService("ScriptContext"):SetTimeout(options.scriptTimeout)
 
 -- Jest only yields between files, so without a break now and then, that would be the limit for all
 -- tests of a file together.
-local BREAK_INTERVAL = 0.25
+local BREAK_INTERVAL = math.min(options.scriptTimeout * 0.25, 1.0)
 -- Roblox also limits how often deferred threads can defer another one in a row.
-local MAX_DEFERRED = 50
+local MAX_DEFERRED = 65
 local lastBreak = os.clock()
 local deferred = 0
 
@@ -216,7 +256,7 @@ _G.__EVI_TEST_WRAPPERS = {
 					return results[2]
 				end
 				-- Jest passes `done` to functions with more than one parameter.
-				local takesDone = (debug.info :: any)(fn, "a") > 1
+				local takesDone = debug.info(fn, "a") > 1
 				local watched = setmetatable({
 					fn = if takesDone
 						then function(context, done)

@@ -4,6 +4,7 @@
 //! writes to a temporary file, so neither the project nor a normal build ever
 //! holds Jest because of it.
 
+use std::collections::HashSet;
 use std::fs;
 use std::path::{Path, PathBuf};
 
@@ -94,6 +95,18 @@ pub struct RunnerOptions {
     pub timeout: f32,
     /// Seconds that a script can go without a yield.
     pub script_timeout: f32,
+    /// Skip `_Index/`, `node_modules/` and `__snapshots__/` in fast test discovery
+    /// when the default Jest config is active.
+    pub skip_dependencies: bool,
+}
+
+/// What `add_support` prepared in the place.
+#[derive(Debug, Clone, Copy)]
+pub struct SupportInfo {
+    /// True when the project has at least one `jest.config` ModuleScript.
+    pub has_custom_configs: bool,
+    /// True when `SearchSource` was hooked so workers can filter by shard.
+    pub search_source_hooked: bool,
 }
 
 /// Make sure the place holds a Jest, and return its `Jest` module.
@@ -225,21 +238,15 @@ fn is_jest(dom: &WeakDom, id: Ref) -> bool {
 }
 
 /// Add the runner's inputs: its options, the chosen Jest, the projects to run
-/// and the source file of every script.
-pub fn add_support(place: &mut Place, jest: Ref, options: &RunnerOptions) -> Result<()> {
-    let hooked = hook_service_lookup(place);
-    if hooked == 0 {
-        emit_message(
-            Severity::Warning,
-            format!(
-                "this Jest has no {SERVICE_LOOKUP} module, so it can't report file paths or write snapshots"
-            ),
-        );
-    }
-
-    wrap_run_functions(place);
-    hook_resolve_instance_path(place);
-
+/// and the source file of every script. Also patches Jest and optionally
+/// disables game scripts and enables ANSI colors in a single pass over the DOM.
+pub fn add_support(
+    place: &mut Place,
+    jest: Ref,
+    options: &mut RunnerOptions,
+    disable_game_scripts: bool,
+    enable_color_output: bool,
+) -> Result<SupportInfo> {
     let configs: Vec<Ref> = place
         .files()
         .filter(|(path, _)| !is_dependency(path))
@@ -249,10 +256,24 @@ pub fn add_support(place: &mut Place, jest: Ref, options: &RunnerOptions) -> Res
             instance.name == "jest.config" && instance.class.as_str() == "ModuleScript"
         })
         .collect();
+    let has_custom_configs = !configs.is_empty();
+    options.skip_dependencies = !has_custom_configs;
+
     let files: Vec<(String, Ref)> = place
         .files()
         .map(|(path, id)| (path.to_string(), id))
         .collect();
+    let file_ids: HashSet<Ref> = files.iter().map(|(_, id)| *id).collect();
+
+    let patch = patch_place_dom(place, &file_ids, disable_game_scripts, enable_color_output);
+    if patch.service_lookups == 0 {
+        emit_message(
+            Severity::Warning,
+            format!(
+                "this Jest has no {SERVICE_LOOKUP} module, so it can't report file paths or write snapshots"
+            ),
+        );
+    }
 
     let server_storage = place.service("ServerStorage");
     let reference = |name: &str, target: Ref| {
@@ -270,7 +291,7 @@ pub fn add_support(place: &mut Place, jest: Ref, options: &RunnerOptions) -> Res
     } else {
         projects = projects.with_children(configs.iter().map(|id| reference("Project", *id)));
     }
-    let support = InstanceBuilder::new("Folder")
+    let mut support = InstanceBuilder::new("Folder")
         .with_name(SUPPORT)
         .with_child(
             InstanceBuilder::new("StringValue")
@@ -284,13 +305,119 @@ pub fn add_support(place: &mut Place, jest: Ref, options: &RunnerOptions) -> Res
                 .with_name("Files")
                 .with_children(files.iter().map(|(path, id)| reference(path, *id))),
         );
+    if !patch.extra_modules.is_empty() {
+        support = support.with_child(
+            InstanceBuilder::new("Folder")
+                .with_name("ExtraModules")
+                .with_children(
+                    patch
+                        .extra_modules
+                        .iter()
+                        .map(|id| reference("Module", *id)),
+                ),
+        );
+    }
     place.dom.insert(server_storage, support);
 
     // Jest compiles every module it loads itself, to give it a fresh copy per
     // test file with mocks in place.
     let server_script_service = place.service("ServerScriptService");
     place.set_property(server_script_service, "LoadStringEnabled", true);
-    Ok(())
+    Ok(SupportInfo {
+        has_custom_configs,
+        search_source_hooked: patch.search_source_hooked,
+    })
+}
+
+struct PatchSummary {
+    service_lookups: usize,
+    search_source_hooked: bool,
+    extra_modules: Vec<Ref>,
+}
+
+/// Apply all place and Jest patches in one traversal over the DOM.
+fn patch_place_dom(
+    place: &mut Place,
+    file_ids: &HashSet<Ref>,
+    disable_game_scripts: bool,
+    enable_color_output: bool,
+) -> PatchSummary {
+    let mut service_lookups = 0;
+    let mut search_source_hooked = false;
+    let mut scripts_to_disable: Vec<Ref> = Vec::new();
+    let mut source_updates: Vec<(Ref, String)> = Vec::new();
+    let mut extra_modules: Vec<Ref> = Vec::new();
+
+    for instance in place.dom.descendants() {
+        let id = instance.referent();
+        match instance.class.as_str() {
+            "Script" | "LocalScript" => {
+                if disable_game_scripts {
+                    scripts_to_disable.push(id);
+                }
+            }
+            "ModuleScript" => {
+                let source = place::source(instance);
+                let name = instance.name.as_str();
+
+                if !file_ids.contains(&id)
+                    && name != "JestGlobals"
+                    && !is_package_instance(place, id)
+                {
+                    extra_modules.push(id);
+                }
+
+                if name == SERVICE_LOOKUP {
+                    service_lookups += 1;
+                    source_updates.push((id, wrap_service_lookup(source)));
+                } else if name == "runTest" && source.contains("function runTestInternal(") {
+                    source_updates.push((id, patch_run_test(source)));
+                } else if name == "utils" && source.contains("exports.callAsyncCircusFn = ") {
+                    source_updates.push((id, wrap_call_async_circus(source)));
+                } else if name == "SearchSource" && source.contains("local function getAllFiles(") {
+                    let (patched, hooked) = patch_search_source(source);
+                    search_source_hooked |= hooked;
+                    source_updates.push((id, patched));
+                } else if source.contains("function Runtime_private:requireInternalModule") {
+                    source_updates.push((id, wrap_jest_runtime(source)));
+                } else if source.contains("function resolveInstancePath(") {
+                    source_updates.push((id, wrap_resolve_instance_path(source)));
+                } else if enable_color_output
+                    && source.contains(COLOR_CHECK)
+                    && source.contains("ansiStyles")
+                {
+                    source_updates.push((id, source.replace(COLOR_CHECK, "if _G.NOCOLOR then")));
+                }
+            }
+            _ => {}
+        }
+    }
+
+    for id in scripts_to_disable {
+        place.set_property(id, "Disabled", true);
+    }
+    for (id, source) in source_updates {
+        place.set_property(id, "Source", source);
+    }
+
+    PatchSummary {
+        service_lookups,
+        search_source_hooked,
+        extra_modules,
+    }
+}
+
+/// Whether an instance lives under an `_Index` or `node_modules` folder.
+fn is_package_instance(place: &Place, mut id: Ref) -> bool {
+    let root = place.dom.root_ref();
+    while id != root && id.is_some() {
+        let instance = place.get(id);
+        if matches!(instance.name.as_str(), "_Index" | "node_modules") {
+            return true;
+        }
+        id = instance.parent();
+    }
+    false
 }
 
 /// Used when the project has no `jest.config` of its own. The rest is Jest's
@@ -308,8 +435,152 @@ pub fn is_dependency(path: &str) -> bool {
         .any(|segment| matches!(segment, "_Index" | "node_modules"))
 }
 
+fn wrap_service_lookup(original: &str) -> String {
+    format!(
+        "local lookup = (function()\n{original}\nend)()\n\
+         return function(service: string)\n\
+         \tlocal hosted = _G.__EVI_TEST_SERVICES\n\
+         \treturn hosted and hosted[service] or lookup(service)\n\
+         end\n"
+    )
+}
+
+fn patch_run_test(source: &str) -> String {
+    // Jest Roblox adds a task.delay(0) at the end of every test file so log
+    // messages flush before reporters print. evi runs with reporters disabled
+    // and reads the full Output after EndTest, so skipping that frame wait
+    // removes one full engine frame per test file.
+    const DELAY_BLOCK: &str = "task.delay(0, function()\n\t\t\t\t\tresolve(result)\n\t\t\t\tend)";
+    let patched = source.replace(DELAY_BLOCK, "resolve(result)");
+    format!(
+        "local runTest = (function() {patched}\nend)()\n\
+         return _G.__EVI_TEST_WRAPPERS.runTest(runTest)\n"
+    )
+}
+
+fn wrap_call_async_circus(source: &str) -> String {
+    format!(
+        "local utils = (function() {source}\nend)()\n\
+         utils.callAsyncCircusFn = \
+         _G.__EVI_TEST_WRAPPERS.callAsyncCircusFn(utils.callAsyncCircusFn)\n\
+         return utils\n"
+    )
+}
+
+/// Bypass `game:GetDescendants()` in SearchSource, precompile
+/// `testPathIgnorePatterns` regexes once instead of on every file, and
+/// short-circuit non-matching paths before running remaining matchers.
+fn patch_search_source(source: &str) -> (String, bool) {
+    const GET_DESCENDANTS: &str = "local descendants = context.config.rootDir:GetDescendants()";
+    const FAST_FILES: &str = "local fast = _G.__EVI_TEST_SEARCH_FILES\n\
+         \tif fast then\n\
+         \t\treturn fast(context)\n\
+         \tend\n\
+         \tlocal descendants = context.config.rootDir:GetDescendants()";
+
+    const IGNORE_ORIGINAL: &str = "\tif #config.testPathIgnorePatterns > 0 then\n\
+         \t\ttable.insert(self._testPathCases, {\n\
+         \t\t\tisMatch = function(path)\n\
+         \t\t\t\tfor _, p in config.testPathIgnorePatterns do\n\
+         \t\t\t\t\tif RegExp(p):test(path) then\n\
+         \t\t\t\t\t\treturn false\n\
+         \t\t\t\t\tend\n\
+         \t\t\t\tend\n\
+         \t\t\t\treturn true\n\
+         \t\t\tend,\n\
+         \t\t\tstat = \"testPathIgnorePatterns\",\n\
+         \t\t})\n\
+         \tend";
+    const IGNORE_PRECOMPILED: &str = "\tif #config.testPathIgnorePatterns > 0 then\n\
+         \t\tlocal ignoreRegexes = {}\n\
+         \t\tfor _, p in config.testPathIgnorePatterns do\n\
+         \t\t\ttable.insert(ignoreRegexes, RegExp(p))\n\
+         \t\tend\n\
+         \t\ttable.insert(self._testPathCases, {\n\
+         \t\t\tisMatch = function(path)\n\
+         \t\t\t\tfor _, r in ignoreRegexes do\n\
+         \t\t\t\t\tr.lastIndex = 0\n\
+         \t\t\t\t\tif r:test(path) then\n\
+         \t\t\t\t\t\treturn false\n\
+         \t\t\t\t\tend\n\
+         \t\t\t\tend\n\
+         \t\t\t\treturn true\n\
+         \t\t\tend,\n\
+         \t\t\tstat = \"testPathIgnorePatterns\",\n\
+         \t\t})\n\
+         \tend";
+
+    const FILTER_ELSE: &str = "\t\t\telse\n\t\t\t\tfilterResult = false\n\t\t\tend";
+    const FILTER_BREAK: &str = "\t\t\telse\n\t\t\t\tfilterResult = false\n\t\t\t\tbreak\n\t\t\tend";
+
+    let hooked = source.contains(GET_DESCENDANTS);
+    let patched = source
+        .replacen(GET_DESCENDANTS, FAST_FILES, 1)
+        .replacen(IGNORE_ORIGINAL, IGNORE_PRECOMPILED, 1)
+        .replacen(FILTER_ELSE, FILTER_BREAK, 1);
+    (patched, hooked)
+}
+
+/// Share stateless internal Jest packages via native `require` instead of
+/// recompiling and re-executing them through `loadstring` and `setfenv` for
+/// every test file. Stateful packages (JestCircus, Expect, JestSnapshot,
+/// JestGlobals) stay isolated per file.
+fn wrap_jest_runtime(source: &str) -> String {
+    format!(
+        "local Runtime = (function()\n{source}\nend)()\n\
+         {RUNTIME_INTERNAL_WRAPPER}"
+    )
+}
+
+const RUNTIME_INTERNAL_WRAPPER: &str = r#"
+local originalRequireInternal = Runtime.requireInternalModule
+if type(originalRequireInternal) == "function" then
+	local jestRoot: Instance? = script.Parent
+	if jestRoot and jestRoot.Parent and jestRoot.Parent.Name == "_Index" then
+		jestRoot = jestRoot.Parent
+	end
+	local function isIsolatedName(name: string): boolean
+		local lower = string.lower(name)
+		return string.find(lower, "expect", 1, true) ~= nil
+			or string.find(lower, "circus", 1, true) ~= nil
+			or string.find(lower, "snapshot", 1, true) ~= nil
+			or string.find(lower, "jestglobals", 1, true) ~= nil
+			or string.find(lower, "jest-globals", 1, true) ~= nil
+	end
+	local function canShareInternal(target: Instance): boolean
+		if not jestRoot then
+			return false
+		end
+		local current: Instance? = target
+		while current and current ~= jestRoot do
+			if isIsolatedName(current.Name) then
+				return false
+			end
+			current = current.Parent
+		end
+		return current == jestRoot
+	end
+	function Runtime:requireInternalModule(from, to)
+		local target = if to == nil then from else to
+		if typeof(target) == "Instance" and canShareInternal(target) then
+			return (require :: any)(target)
+		end
+		return originalRequireInternal(self, from, to)
+	end
+end
+return Runtime
+"#;
+
+fn wrap_resolve_instance_path(source: &str) -> String {
+    format!(
+        "local original = (function()\n{source}\nend)()\n\
+         {RESOLVE_ALIASES_WRAPPER}"
+    )
+}
+
 /// Jest asks two services for file paths and file writes that only Roblox's own
 /// tools can use. Let the runner answer for them, as jest-roblox-cli does.
+#[cfg(test)]
 fn hook_service_lookup(place: &mut Place) -> usize {
     let lookups: Vec<(Ref, String)> = place
         .dom
@@ -320,52 +591,14 @@ fn hook_service_lookup(place: &mut Place) -> usize {
         .map(|instance| (instance.referent(), place::source(instance).to_string()))
         .collect();
     for (id, original) in &lookups {
-        place.set_property(
-            *id,
-            "Source",
-            format!(
-                "local lookup = (function()\n{original}\nend)()\n\
-                 return function(service: string)\n\
-                 \tlocal hosted = _G.__EVI_TEST_SERVICES\n\
-                 \treturn hosted and hosted[service] or lookup(service)\n\
-                 end\n"
-            ),
-        );
+        place.set_property(*id, "Source", wrap_service_lookup(original));
     }
     lookups.len()
 }
 
-/// Have Jest go through the runner to run a file, and a test or hook.
-fn wrap_run_functions(place: &mut Place) {
-    let modules: Vec<(Ref, String)> = place
-        .dom
-        .descendants()
-        .filter(|instance| instance.class.as_str() == "ModuleScript")
-        .filter_map(|instance| {
-            let source = place::source(instance);
-            let wrapped = match instance.name.as_str() {
-                "runTest" if source.contains("function runTestInternal(") => format!(
-                    "local runTest = (function() {source}\nend)()\n\
-                     return _G.__EVI_TEST_WRAPPERS.runTest(runTest)\n"
-                ),
-                "utils" if source.contains("exports.callAsyncCircusFn = ") => format!(
-                    "local utils = (function() {source}\nend)()\n\
-                     utils.callAsyncCircusFn = \
-                     _G.__EVI_TEST_WRAPPERS.callAsyncCircusFn(utils.callAsyncCircusFn)\n\
-                     return utils\n"
-                ),
-                _ => return None,
-            };
-            Some((instance.referent(), wrapped))
-        })
-        .collect();
-    for (id, source) in modules {
-        place.set_property(id, "Source", source);
-    }
-}
-
 /// Teach Jest's sandboxed string require resolver to read `.config`
 /// ModuleScripts when `ScriptService:ResolveModulePath` is not available.
+#[cfg(test)]
 fn hook_resolve_instance_path(place: &mut Place) -> usize {
     let modules: Vec<(Ref, String)> = place
         .dom
@@ -376,13 +609,7 @@ fn hook_resolve_instance_path(place: &mut Place) -> usize {
             if !source.contains("function resolveInstancePath(") {
                 return None;
             }
-            Some((
-                instance.referent(),
-                format!(
-                    "local original = (function()\n{source}\nend)()\n\
-                     {RESOLVE_ALIASES_WRAPPER}"
-                ),
-            ))
+            Some((instance.referent(), wrap_resolve_instance_path(source)))
         })
         .collect();
     for (id, source) in &modules {
@@ -483,35 +710,6 @@ return function(relativeTo: Instance, instancePath: string): Instance?
 	return resolveWithAliases(relativeTo, instancePath, nil)
 end
 "#;
-
-/// Let Jest color its messages. Its color library only does so in places it
-/// knows to have a terminal, and Rustudio isn't one of them.
-pub fn enable_colors(place: &mut Place) {
-    let libraries: Vec<(Ref, String)> = place
-        .dom
-        .descendants()
-        .filter(|instance| instance.class.as_str() == "ModuleScript")
-        .map(|instance| (instance.referent(), place::source(instance)))
-        .filter(|(_, source)| source.contains(COLOR_CHECK) && source.contains("ansiStyles"))
-        .map(|(id, source)| (id, source.replace(COLOR_CHECK, "if _G.NOCOLOR then")))
-        .collect();
-    for (id, source) in libraries {
-        place.set_property(id, "Source", source);
-    }
-}
-
-/// Keep the game's own scripts from running next to the tests.
-pub fn disable_scripts(place: &mut Place) {
-    let scripts: Vec<Ref> = place
-        .dom
-        .descendants()
-        .filter(|instance| matches!(instance.class.as_str(), "Script" | "LocalScript"))
-        .map(|instance| instance.referent())
-        .collect();
-    for id in scripts {
-        place.set_property(id, "Disabled", true);
-    }
-}
 
 /// Whether `choice` names something Rojo has to build into a model first.
 pub fn needs_build(path: &Path) -> bool {
@@ -834,5 +1032,37 @@ mod tests {
         let default = default_path();
         install(&mut place, &Choice::Bundled, &default).expect("install bundled jest");
         assert_eq!(hook_resolve_instance_path(&mut place), 1);
+    }
+
+    #[test]
+    fn bundled_jest_gets_all_performance_patches() {
+        let mut place = place(Vec::new());
+        let default = default_path();
+        let jest = install(&mut place, &Choice::Bundled, &default).expect("install bundled jest");
+        let mut options = RunnerOptions::default();
+        let info = add_support(&mut place, jest, &mut options, true, true).expect("add support");
+        assert!(!info.has_custom_configs);
+        assert!(info.search_source_hooked);
+        assert!(options.skip_dependencies);
+
+        let search_source = place
+            .find("ReplicatedStorage.Jest._Index.JestCore.SearchSource")
+            .expect("SearchSource");
+        let ss = place::source(place.get(search_source));
+        assert!(ss.contains("__EVI_TEST_SEARCH_FILES"));
+        assert!(ss.contains("local ignoreRegexes = {}"));
+        assert!(ss.contains("filterResult = false\n\t\t\t\tbreak"));
+
+        let run_test = place
+            .find("ReplicatedStorage.Jest._Index.JestRunner.runTest")
+            .expect("runTest");
+        let rt = place::source(place.get(run_test));
+        assert!(!rt.contains("task.delay(0, function()"));
+        assert!(rt.contains("__EVI_TEST_WRAPPERS.runTest"));
+
+        let runtime = place
+            .find("ReplicatedStorage.Jest._Index.JestRuntime")
+            .expect("JestRuntime");
+        assert!(place::source(place.get(runtime)).contains("originalRequireInternal"));
     }
 }

@@ -14,6 +14,7 @@ use std::fs;
 use std::io::{self, Write};
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
+use std::sync::atomic::{AtomicUsize, Ordering};
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use anyhow::{Context, Result, bail};
@@ -276,6 +277,8 @@ pub struct RunOptions {
     pub timeout: f32,
     /// Draw frames offscreen instead of skipping rendering entirely.
     pub render: bool,
+    /// Start only the server with no simulated client or player join wait.
+    pub server_only: bool,
     /// Print Rustudio's own log lines as well as script output.
     pub verbose: bool,
 }
@@ -336,7 +339,7 @@ fn wrap(prelude: &str, source: &str, finish: &str) -> String {
 /// error. A client-side script is
 /// handed to that player as a LocalScript and reports back over a remote,
 /// because only the server may call StudioTestService:EndTest.
-fn harness_source(source: &str, side: Side) -> String {
+fn harness_source(source: &str, side: Side, server_only: bool) -> String {
     const WAIT_FOR_PLAYER: &str = "local __evi_players = game:GetService(\"Players\") \
          local __evi_player = __evi_players:GetPlayers()[1] or __evi_players.PlayerAdded:Wait() \
          game:GetService(\"RunService\").Heartbeat:Wait()";
@@ -344,7 +347,10 @@ fn harness_source(source: &str, side: Side) -> String {
 
     match side {
         // The frame's wait lets an EndTest from the script itself win.
-        Side::Server => wrap(WAIT_FOR_PLAYER, source, &format!("task.wait() {END_TEST}")),
+        Side::Server => {
+            let prelude = if server_only { "" } else { WAIT_FOR_PLAYER };
+            wrap(prelude, source, &format!("task.wait() {END_TEST}"))
+        }
         Side::Client => {
             let client = wrap(
                 "local __evi_remote = game:GetService(\"ReplicatedStorage\"):WaitForChild(\"EviRun\")",
@@ -418,9 +424,15 @@ struct OutputLine {
 
 /// Build a place's command line for a headless script run.
 fn run_args(options: &RunOptions, wrapper: &Path, result: &Path) -> Vec<String> {
-    vec![
-        options.place.display().to_string(),
-        "--play-only".to_string(),
+    let mut args = vec![options.place.display().to_string()];
+    if options.server_only {
+        args.push("--no-ui".to_string());
+        args.push("--play-multi".to_string());
+        args.push("0".to_string());
+    } else {
+        args.push("--play-only".to_string());
+    }
+    args.extend([
         if options.render {
             "--headless"
         } else {
@@ -436,7 +448,8 @@ fn run_args(options: &RunOptions, wrapper: &Path, result: &Path) -> Vec<String> 
         format!("{}@0", wrapper.display()),
         "--result".to_string(),
         result.display().to_string(),
-    ]
+    ]);
+    args
 }
 
 /// What a script run left behind: how it ended and the Output it wrote.
@@ -510,8 +523,11 @@ pub fn run_source(
     let work_dir = scratch_dir()?;
     let wrapper = work_dir.join("run.luau");
     let result_path = work_dir.join("result.json");
-    fs::write(&wrapper, harness_source(source, options.side))
-        .with_context(|| format!("failed to write {}", wrapper.display()))?;
+    fs::write(
+        &wrapper,
+        harness_source(source, options.side, options.server_only),
+    )
+    .with_context(|| format!("failed to write {}", wrapper.display()))?;
 
     let output = Command::new(&rustudio.path)
         .args(&config.args)
@@ -584,11 +600,13 @@ fn outcome(result: &RunResult, script_name: &str) -> RunOutcome {
 
 /// A new, empty directory for one run's files.
 pub fn scratch_dir() -> Result<PathBuf> {
+    static NEXT: AtomicUsize = AtomicUsize::new(0);
     let nanos = SystemTime::now()
         .duration_since(UNIX_EPOCH)
         .map(|elapsed| elapsed.as_nanos())
         .unwrap_or_default();
-    let dir = env::temp_dir().join(format!("evi-run-{}-{nanos}", std::process::id()));
+    let seq = NEXT.fetch_add(1, Ordering::Relaxed);
+    let dir = env::temp_dir().join(format!("evi-run-{}-{nanos}-{seq}", std::process::id()));
     fs::create_dir_all(&dir).with_context(|| format!("failed to create {}", dir.display()))?;
     Ok(dir)
 }
@@ -718,7 +736,7 @@ mod tests {
 
     #[test]
     fn server_harness_keeps_line_numbers() {
-        let harness = harness_source("--!strict\nprint(1)\nerror(\"boom\")", Side::Server);
+        let harness = harness_source("--!strict\nprint(1)\nerror(\"boom\")", Side::Server, false);
         let lines: Vec<&str> = harness.lines().collect();
         assert!(lines[0].contains("PlayerAdded:Wait()"));
         assert!(lines[0].ends_with("--!strict"));
@@ -726,12 +744,18 @@ mod tests {
         assert_eq!(lines[2], "error(\"boom\")");
         assert!(harness.contains("StudioTestService\"):EndTest("));
         assert!(harness.contains("\"evi:error\\n\""));
+
+        let server_only = harness_source("--!strict\nprint(1)", Side::Server, true);
+        let lines: Vec<&str> = server_only.lines().collect();
+        assert!(!lines[0].contains("PlayerAdded"));
+        assert!(lines[0].ends_with("--!strict"));
+        assert_eq!(lines[1], "print(1)");
     }
 
     #[test]
     fn client_harness_ships_the_script_in_a_local_script() {
         let source = "local t = {1, 2}\nprint(t[t[1]])";
-        let harness = harness_source(source, Side::Client);
+        let harness = harness_source(source, Side::Client, false);
         assert!(harness.contains("Instance.new(\"LocalScript\")"));
         assert!(harness.contains("FireServer("));
         // The script contains `]]`, so the long string needs a level.
@@ -772,6 +796,7 @@ mod tests {
             side: Side::Client,
             timeout: 30.0,
             render: false,
+            server_only: false,
             verbose: false,
         };
         let args = run_args(
@@ -780,11 +805,24 @@ mod tests {
             Path::new("/tmp/r.json"),
         );
         assert_eq!(args[0], "build/game.rbxl");
+        assert!(args.contains(&"--play-only".to_string()));
         assert!(args.contains(&"--no-render".to_string()));
         assert!(!args.contains(&"--headless".to_string()));
         let luau = args.iter().position(|arg| arg == "--luau").expect("--luau");
         assert_eq!(args[luau + 1], "server");
         assert_eq!(args[luau + 2], "/tmp/run.luau@0");
+
+        let server_args = run_args(
+            &RunOptions {
+                server_only: true,
+                ..options
+            },
+            Path::new("/tmp/run.luau"),
+            Path::new("/tmp/r.json"),
+        );
+        assert!(server_args.contains(&"--no-ui".to_string()));
+        assert!(server_args.contains(&"--play-multi".to_string()));
+        assert!(!server_args.contains(&"--play-only".to_string()));
     }
 
     fn result(json: &str) -> RunResult {

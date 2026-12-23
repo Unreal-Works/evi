@@ -25,21 +25,20 @@ pub fn init(force: bool, minimal: bool) -> Result<()> {
         );
     }
 
-    let cwd_name = std::env::current_dir()
-        .ok()
-        .and_then(|p| p.file_name().map(|n| n.to_string_lossy().into_owned()))
-        .unwrap_or_else(|| "roblox-project".to_string());
-
     let detected_project = detect_rojo_project();
     let rojo_project = detected_project
         .clone()
         .unwrap_or_else(|| "default.project.json".to_string());
 
-    let content = render_default_toml(&cwd_name, &rojo_project);
+    let content = render_default_toml(&rojo_project);
     fs::write(&target, content).with_context(|| format!("failed to write {}", target.display()))?;
     tracing::info!(path = %target.display(), "created file");
 
     if !minimal && detected_project.is_none() {
+        let cwd_name = std::env::current_dir()
+            .ok()
+            .and_then(|p| p.file_name().map(|n| n.to_string_lossy().into_owned()))
+            .unwrap_or_else(|| "roblox-project".to_string());
         scaffold_starter_project(&cwd_name)?;
     }
     ignore_in_git(&AssetsConfig::default().output)?;
@@ -465,6 +464,7 @@ pub fn run(config: &EviConfig, args: RunArgs) -> Result<()> {
         },
         timeout: args.timeout,
         render: args.render,
+        server_only: false,
         verbose: args.verbose,
     };
     let outcome = rustudio::run_script(&config.rustudio, &options)?;

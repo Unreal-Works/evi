@@ -49,8 +49,6 @@ pub struct EviConfig {
 #[derive(Debug, Clone, Serialize, Deserialize, JsonSchema)]
 #[serde(default)]
 pub struct ProjectConfig {
-    /// Name of the project.
-    pub name: String,
     /// The Rojo project file, which says what goes where in the game.
     pub rojo_project: PathBuf,
     /// The sourcemap for analysis when there is no Rojo project to make one from.
@@ -70,7 +68,6 @@ pub struct ProjectConfig {
 impl Default for ProjectConfig {
     fn default() -> Self {
         Self {
-            name: "roblox-project".to_string(),
             rojo_project: PathBuf::from("default.project.json"),
             sourcemap_path: PathBuf::from("sourcemap.json"),
             build_output: PathBuf::from("build/game.rbxl"),
@@ -202,6 +199,8 @@ pub struct TestConfig {
     pub script_timeout: f32,
     /// Let the game's own scripts run alongside the tests.
     pub run_scripts: bool,
+    /// Number of Rustudio workers to run in parallel. Leave unset to choose automatically.
+    pub workers: Option<usize>,
     /// Which code the tests run.
     pub coverage: CoverageConfig,
 }
@@ -214,6 +213,7 @@ impl Default for TestConfig {
             timeout: 60.0,
             script_timeout: 30.0,
             run_scripts: false,
+            workers: None,
             coverage: CoverageConfig::default(),
         }
     }
@@ -852,20 +852,16 @@ impl EviConfig {
     }
 }
 
-pub fn render_default_toml(project_name: &str, rojo_project: &str) -> String {
+pub fn render_default_toml(rojo_project: &str) -> String {
     let default_project = ProjectConfig::default().rojo_project;
-    let mut out = format!(
-        "#:schema {schema}\n\n[project]\nname = {name}\n",
-        schema = crate::schema::URL,
-        name = toml::Value::from(project_name),
-    );
+    let mut out = format!("#:schema {}\n\n", crate::schema::URL);
     if Path::new(rojo_project) != default_project {
         out.push_str(&format!(
-            "rojo_project = {}\n",
+            "[project]\nrojo_project = {}\n\n",
             toml::Value::from(rojo_project)
         ));
     }
-    out.push_str("\n[assets]\n");
+    out.push_str("[assets]\n");
     out
 }
 
@@ -875,12 +871,11 @@ mod tests {
 
     #[test]
     fn default_template_parses() {
-        let template = render_default_toml("demo", "default.project.json");
+        let template = render_default_toml("default.project.json");
         assert!(!template.contains("default.project.json"), "{template}");
         assert!(!template.contains("[bridge]"), "{template}");
         assert!(!template.contains("path = "), "{template}");
         let parsed: EviConfig = toml::from_str(&template).expect("default template should parse");
-        assert_eq!(parsed.project.name, "demo");
         assert_eq!(
             parsed.project.rojo_project,
             Path::new("default.project.json")
@@ -903,7 +898,7 @@ mod tests {
             [CoverageReporter::Text, CoverageReporter::Lcov]
         );
 
-        let custom = render_default_toml("demo", "game.project.json");
+        let custom = render_default_toml("game.project.json");
         let parsed: EviConfig = toml::from_str(&custom).expect("custom template should parse");
         assert_eq!(parsed.project.rojo_project, Path::new("game.project.json"));
     }
@@ -929,7 +924,7 @@ mod tests {
 
     #[test]
     fn assets_need_the_section() {
-        let parsed: EviConfig = toml::from_str("[project]\nname = \"demo\"\n").expect("parse");
+        let parsed: EviConfig = toml::from_str("").expect("parse");
         assert!(parsed.assets.is_none());
 
         let parsed: EviConfig = toml::from_str(
@@ -981,7 +976,7 @@ mod tests {
 
     #[test]
     fn rustudio_section_is_optional() {
-        let parsed: EviConfig = toml::from_str("[project]\nname = \"demo\"\n").expect("parse");
+        let parsed: EviConfig = toml::from_str("").expect("parse");
         assert!(parsed.rustudio.bin.is_none());
 
         let parsed: EviConfig =
@@ -994,7 +989,7 @@ mod tests {
 
     #[test]
     fn analyze_defaults_and_typed_options() {
-        let parsed: EviConfig = toml::from_str("[project]\nname = \"demo\"\n").expect("parse");
+        let parsed: EviConfig = toml::from_str("").expect("parse");
         assert!(parsed.tools.luau_lsp.enabled);
         let settings = parsed.analyze;
         assert_eq!(settings.solver, LuauSolver::New);
