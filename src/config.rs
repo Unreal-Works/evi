@@ -1,6 +1,7 @@
 use std::collections::BTreeMap;
 use std::fmt;
 use std::fs;
+use std::num::NonZeroU64;
 use std::path::{Path, PathBuf};
 
 use anyhow::{Context, Result, bail};
@@ -61,9 +62,9 @@ pub struct ProjectConfig {
     pub src_dirs: Vec<PathBuf>,
     /// What `evi dev` opens instead of `build_output`.
     pub place_file: Option<PathBuf>,
-    /// A place on Roblox for `evi dev` to open. Needs `universe_id` too.
+    /// The place on Roblox that `evi dev` opens when `studio.auto_open` is true.
     pub place_id: Option<u64>,
-    /// The game that `place_id` is in.
+    /// The game that the place on Roblox is in, if it isn't `rbx.universe`.
     pub universe_id: Option<u64>,
 }
 
@@ -96,8 +97,9 @@ pub struct BuildConfig {
 #[derive(Debug, Clone, Serialize, Deserialize, JsonSchema)]
 #[serde(default)]
 pub struct StudioConfig {
-    /// Open Studio with `evi dev`.
-    pub auto_open: bool,
+    /// Open Studio with `evi dev`: a place on Roblox by its ID, or `"local"` for
+    /// the place on this computer. With true, it is the one from `[project]`.
+    pub auto_open: AutoOpen,
     /// Make the Studio instance opened by `evi dev` connect to its dev server
     /// automatically. Only applies to local place files.
     pub auto_connect: bool,
@@ -113,12 +115,36 @@ pub struct StudioConfig {
 impl Default for StudioConfig {
     fn default() -> Self {
         Self {
-            auto_open: false,
+            auto_open: AutoOpen::default(),
             auto_connect: true,
             bin: None,
             args: Vec::new(),
             content: None,
         }
+    }
+}
+
+/// What `evi dev` opens in Studio.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(
+    untagged,
+    expecting = "expected true, false, \"local\" or the ID of a place on Roblox"
+)]
+pub enum AutoOpen {
+    Project(bool),
+    Place(NonZeroU64),
+    Word(LocalPlace),
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "lowercase")]
+pub enum LocalPlace {
+    Local,
+}
+
+impl Default for AutoOpen {
+    fn default() -> Self {
+        Self::Project(false)
     }
 }
 
@@ -882,6 +908,29 @@ pub fn render_default_toml(rojo_project: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn auto_open_takes_a_place_or_a_word() {
+        let parse = |value: &str| {
+            toml::from_str::<EviConfig>(&format!("[studio]\nauto_open = {value}"))
+                .map(|config| config.studio.auto_open)
+        };
+        assert_eq!(parse("true").unwrap(), AutoOpen::Project(true));
+        assert_eq!(parse("false").unwrap(), AutoOpen::Project(false));
+        assert_eq!(
+            parse("\"local\"").unwrap(),
+            AutoOpen::Word(LocalPlace::Local)
+        );
+        assert_eq!(
+            parse("1234567890").unwrap(),
+            AutoOpen::Place(NonZeroU64::new(1234567890).unwrap())
+        );
+        // game.PlaceId is 0 in a place that isn't on Roblox.
+        for wrong in ["0", "-1", "\"cloud\"", "\"1234567890\""] {
+            let error = parse(wrong).expect_err(wrong).to_string();
+            assert!(error.contains("the ID of a place on Roblox"), "{error}");
+        }
+    }
 
     #[test]
     fn default_template_parses() {

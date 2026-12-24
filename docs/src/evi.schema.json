@@ -181,6 +181,22 @@
       },
       "type": "object"
     },
+    "AutoOpen": {
+      "anyOf": [
+        {
+          "type": "boolean"
+        },
+        {
+          "format": "uint64",
+          "minimum": 1,
+          "type": "integer"
+        },
+        {
+          "$ref": "#/definitions/LocalPlace"
+        }
+      ],
+      "description": "What `evi dev` opens in Studio."
+    },
     "BadgeConfig": {
       "additionalProperties": false,
       "properties": {
@@ -688,6 +704,12 @@
       ],
       "type": "string"
     },
+    "LocalPlace": {
+      "enum": [
+        "local"
+      ],
+      "type": "string"
+    },
     "LuauSolver": {
       "enum": [
         "new",
@@ -947,7 +969,7 @@
           "type": "string"
         },
         "place_id": {
-          "description": "A place on Roblox for `evi dev` to open. Needs `universe_id` too.",
+          "description": "The place on Roblox that `evi dev` opens when `studio.auto_open` is true.",
           "format": "uint64",
           "minimum": 0,
           "type": "integer"
@@ -973,7 +995,7 @@
           "type": "array"
         },
         "universe_id": {
-          "description": "The game that `place_id` is in.",
+          "description": "The game that the place on Roblox is in, if it isn't `rbx.universe`.",
           "format": "uint64",
           "minimum": 0,
           "type": "integer"
@@ -1105,9 +1127,13 @@
           "type": "boolean"
         },
         "auto_open": {
+          "allOf": [
+            {
+              "$ref": "#/definitions/AutoOpen"
+            }
+          ],
           "default": false,
-          "description": "Open Studio with `evi dev`.",
-          "type": "boolean"
+          "description": "Open Studio with `evi dev`: a place on Roblox by its ID, or `\"local\"` for the place on this computer. With true, it is the one from `[project]`."
         },
         "bin": {
           "description": "The program to open instead of the installed Studio.",

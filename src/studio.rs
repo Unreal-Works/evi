@@ -4,15 +4,53 @@ use std::{env, fs};
 
 use anyhow::{Context, Result, bail};
 
-use crate::config::{ProjectConfig, RustudioConfig, StudioConfig};
+use crate::config::{AutoOpen, EviConfig, RustudioConfig, StudioConfig};
 use crate::rustudio;
 
-/// Launch Roblox Studio for the place configured in evi.toml.
+/// A place that Studio can open.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Place {
+    Local(PathBuf),
+    Cloud { place_id: u64, universe_id: u64 },
+}
+
+/// The place that `evi dev` opens, or would open when `studio.auto_open` is
+/// false.
+pub fn configured_place(config: &EviConfig) -> Result<Place> {
+    let project = &config.project;
+    let local = || {
+        let place = project.place_file.as_ref().unwrap_or(&project.build_output);
+        Place::Local(place.clone())
+    };
+    let place_id = match config.studio.auto_open {
+        AutoOpen::Word(_) => return Ok(local()),
+        AutoOpen::Place(id) => id.get(),
+        AutoOpen::Project(_) => match project.place_id {
+            _ if project.place_file.is_some() => return Ok(local()),
+            Some(id) => id,
+            None if project.universe_id.is_some() => {
+                bail!("project.universe_id is set without a place, set studio.auto_open to its ID")
+            }
+            None => return Ok(local()),
+        },
+    };
+    let universe_id = project.universe_id.or(config.rbx.universe).with_context(|| {
+        format!(
+            "evi doesn't know which game place {place_id} is in, set universe under [rbx] in evi.toml"
+        )
+    })?;
+    Ok(Place::Cloud {
+        place_id,
+        universe_id,
+    })
+}
+
+/// Launch Roblox Studio for a place.
 ///
 /// Rustudio stands in for Studio when `studio.bin` points at it, or on Linux
 /// when no Studio launcher is configured and a Rustudio install is found.
 pub fn open_place(
-    project: &ProjectConfig,
+    place: &Place,
     studio: &StudioConfig,
     rustudio_cfg: &RustudioConfig,
 ) -> Result<Child> {
@@ -24,9 +62,9 @@ pub fn open_place(
         );
     }
     let mut target_args = if is_rustudio(&program) {
-        rustudio_place_args(project)?
+        rustudio_place_args(place)?
     } else {
-        build_place_args(project)?
+        build_place_args(place)
     };
 
     // Convert Linux place file paths to Windows UNC paths when launching a host .exe from WSL.
@@ -53,34 +91,25 @@ pub fn open_place(
         .with_context(|| format!("failed to launch Roblox Studio via {}", program.display()))
 }
 
-fn build_place_args(project: &ProjectConfig) -> Result<Vec<String>> {
-    if let Some(place_file) = &project.place_file {
-        return Ok(vec![
+fn build_place_args(place: &Place) -> Vec<String> {
+    match place {
+        Place::Local(file) => vec![
             "--task".to_string(),
             "EditFile".to_string(),
             "--localPlaceFile".to_string(),
-            place_file.display().to_string(),
-        ]);
-    }
-
-    match (project.place_id, project.universe_id) {
-        (Some(place_id), Some(universe_id)) => Ok(vec![
+            file.display().to_string(),
+        ],
+        Place::Cloud {
+            place_id,
+            universe_id,
+        } => vec![
             "--task".to_string(),
             "EditPlace".to_string(),
             "--placeId".to_string(),
             place_id.to_string(),
             "--universeId".to_string(),
             universe_id.to_string(),
-        ]),
-        (Some(_), None) | (None, Some(_)) => {
-            bail!("both project.place_id and project.universe_id must be set to open a cloud place")
-        }
-        (None, None) => Ok(vec![
-            "--task".to_string(),
-            "EditFile".to_string(),
-            "--localPlaceFile".to_string(),
-            project.build_output.display().to_string(),
-        ]),
+        ],
     }
 }
 
@@ -166,12 +195,13 @@ fn vinegar_content_dir() -> Option<PathBuf> {
         .filter(|dir| dir.is_dir())
 }
 
-fn rustudio_place_args(project: &ProjectConfig) -> Result<Vec<String>> {
-    if project.place_id.is_some() || project.universe_id.is_some() {
-        bail!("evi dev can only open local place files in Rustudio, unset project.place_id");
+fn rustudio_place_args(place: &Place) -> Result<Vec<String>> {
+    match place {
+        Place::Local(file) => Ok(vec![file.display().to_string()]),
+        Place::Cloud { place_id, .. } => bail!(
+            "Rustudio can't open place {place_id} from Roblox, set studio.auto_open to \"local\""
+        ),
     }
-    let place = project.place_file.as_ref().unwrap_or(&project.build_output);
-    Ok(vec![place.display().to_string()])
 }
 
 fn resolve_studio_program(
@@ -392,28 +422,81 @@ fn find_newest_windows_studio_with_time(
 mod tests {
     use super::*;
 
+    fn place(config: &str) -> Result<Place> {
+        configured_place(&toml::from_str(config).expect("evi.toml"))
+    }
+
+    fn local(file: &str) -> Place {
+        Place::Local(PathBuf::from(file))
+    }
+
+    fn cloud(place_id: u64, universe_id: u64) -> Place {
+        Place::Cloud {
+            place_id,
+            universe_id,
+        }
+    }
+
+    #[test]
+    fn auto_open_picks_the_place() {
+        let everything = "[project]\nplace_file = \"my.rbxl\"\nplace_id = 1\nuniverse_id = 2\n\
+                          [rbx]\nuniverse = 3\n[studio]\nauto_open =";
+        let with = |auto_open: &str| place(&format!("{everything} {auto_open}"));
+        assert_eq!(with("7").unwrap(), cloud(7, 2));
+        assert_eq!(with("\"local\"").unwrap(), local("my.rbxl"));
+        assert_eq!(with("true").unwrap(), local("my.rbxl"));
+
+        let ids = "[project]\nplace_id = 1\nuniverse_id = 2\n[studio]\nauto_open =";
+        let with = |auto_open: &str| place(&format!("{ids} {auto_open}"));
+        assert_eq!(with("\"local\"").unwrap(), local("build/game.rbxl"));
+        assert_eq!(with("true").unwrap(), cloud(1, 2));
+        // `--open` opens the same place without auto_open.
+        assert_eq!(with("false").unwrap(), cloud(1, 2));
+    }
+
+    #[test]
+    fn the_game_of_a_place_comes_from_rbx() {
+        let rbx = "[rbx]\nuniverse = 3\ncreator = { type = \"group\", id = 4 }\n";
+        assert_eq!(
+            place(&format!("{rbx}[studio]\nauto_open = 7")).unwrap(),
+            cloud(7, 3)
+        );
+        assert_eq!(
+            place(&format!("{rbx}[project]\nplace_id = 7")).unwrap(),
+            cloud(7, 3)
+        );
+        // A game alone doesn't change what evi opens.
+        assert_eq!(
+            place(&format!("{rbx}[studio]\nauto_open = true")).unwrap(),
+            local("build/game.rbxl")
+        );
+    }
+
+    #[test]
+    fn a_place_on_roblox_needs_its_game() {
+        for config in ["[studio]\nauto_open = 7", "[project]\nplace_id = 7"] {
+            let error = place(config).expect_err(config).to_string();
+            assert!(
+                error.contains("place 7") && error.contains("[rbx]"),
+                "{error}"
+            );
+        }
+        assert!(place("[project]\nuniverse_id = 2").is_err());
+    }
+
     #[test]
     fn builds_local_place_args() {
-        let project = ProjectConfig {
-            place_file: Some(PathBuf::from("build/game.rbxl")),
-            ..ProjectConfig::default()
-        };
         assert_eq!(
-            build_place_args(&project).expect("local place args"),
-            vec!["--task", "EditFile", "--localPlaceFile", "build/game.rbxl"]
+            build_place_args(&local("build/game.rbxl")),
+            ["--task", "EditFile", "--localPlaceFile", "build/game.rbxl"]
         );
     }
 
     #[test]
     fn builds_cloud_place_args() {
-        let project = ProjectConfig {
-            place_id: Some(12345),
-            universe_id: Some(67890),
-            ..ProjectConfig::default()
-        };
         assert_eq!(
-            build_place_args(&project).expect("cloud place args"),
-            vec![
+            build_place_args(&cloud(12345, 67890)),
+            [
                 "--task",
                 "EditPlace",
                 "--placeId",
@@ -443,34 +526,11 @@ mod tests {
     }
 
     #[test]
-    fn rustudio_opens_the_local_place_directly() {
-        let project = ProjectConfig {
-            place_file: Some(PathBuf::from("build/test.rbxl")),
-            ..ProjectConfig::default()
-        };
+    fn rustudio_only_opens_local_places() {
         assert_eq!(
-            rustudio_place_args(&project).expect("rustudio args"),
-            vec!["build/test.rbxl"]
+            rustudio_place_args(&local("build/test.rbxl")).expect("rustudio args"),
+            ["build/test.rbxl"]
         );
-        assert_eq!(
-            rustudio_place_args(&ProjectConfig::default()).expect("fallback"),
-            vec!["build/game.rbxl"]
-        );
-
-        let cloud = ProjectConfig {
-            place_id: Some(1),
-            universe_id: Some(2),
-            ..ProjectConfig::default()
-        };
-        assert!(rustudio_place_args(&cloud).is_err());
-    }
-
-    #[test]
-    fn falls_back_to_build_output_when_unset() {
-        let project = ProjectConfig::default();
-        assert_eq!(
-            build_place_args(&project).expect("fallback place args"),
-            vec!["--task", "EditFile", "--localPlaceFile", "build/game.rbxl"]
-        );
+        assert!(rustudio_place_args(&cloud(1, 2)).is_err());
     }
 }

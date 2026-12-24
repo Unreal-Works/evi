@@ -7,12 +7,14 @@ use anyhow::{Context, Result, bail};
 
 use crate::assets;
 use crate::cli::ToolName;
-use crate::config::{AssetsConfig, DEFAULT_CONFIG_FILE, EviConfig, ToolEntry, render_default_toml};
+use crate::config::{
+    AssetsConfig, AutoOpen, DEFAULT_CONFIG_FILE, EviConfig, ToolEntry, render_default_toml,
+};
 use crate::diagnostics::{self, Severity, Summary};
 use crate::launch::{LaunchTicket, RECONNECT_GRACE_PERIOD};
 use crate::rojo_bridge;
 use crate::rustudio::{self, RunOutcome, Side};
-use crate::studio;
+use crate::studio::{self, Place};
 use crate::testing;
 use crate::tools::{self, ToolKind};
 
@@ -199,21 +201,18 @@ pub async fn dev(
         .with_context(|| format!("invalid listen_host '{}'", config.bridge.listen_host))?;
 
     let project_path = config.project.rojo_project.clone();
-    let project_cfg = config.project.clone();
     let rojo_entry = config.tools.rojo.clone();
-    let mut studio_cfg = config.studio.clone();
+    let studio_cfg = config.studio.clone();
     let rustudio_cfg = config.rustudio.clone();
-    if let Some(auto_open) = open_override {
-        studio_cfg.auto_open = auto_open;
-    }
+    let opens = open_override.unwrap_or(studio_cfg.auto_open != AutoOpen::Project(false));
+    let place = studio::configured_place(config);
 
-    let opens_cloud_place = project_cfg.place_id.is_some() || project_cfg.universe_id.is_some();
     // The launch token travels inside the place file, so auto-connect can only
     // be offered when Studio opens a local place that evi can stamp. When
     // restarting evi dev for the same project, restore the previous ticket so
     // an already open Studio launched by evi can reconnect.
-    let launch = if studio_cfg.auto_connect && !opens_cloud_place {
-        if studio_cfg.auto_open {
+    let launch = if studio_cfg.auto_connect && matches!(place, Ok(Place::Local(_))) {
+        if opens {
             match LaunchTicket::load_or_generate(&project_path, host, listen_port) {
                 Ok(ticket) => Some(Arc::new(ticket)),
                 Err(err) => {
@@ -255,7 +254,7 @@ pub async fn dev(
                 syncback = syncback_enabled,
                 "evi serving"
             );
-            if !studio_cfg.auto_open {
+            if !opens {
                 if launch.is_some() {
                     tracing::info!(
                         "ready for the existing Roblox Studio launched by evi to reconnect"
@@ -263,6 +262,13 @@ pub async fn dev(
                 }
                 return;
             }
+            let place = match place {
+                Ok(place) => place,
+                Err(err) => {
+                    tracing::warn!(%err, "can't open Roblox Studio");
+                    return;
+                }
+            };
 
             // LiveServer runs on_listening before entering rt.block_on(server),
             // so waiting on this thread would keep HTTP from accepting the
@@ -270,7 +276,6 @@ pub async fn dev(
             // separate thread instead.
             let launch = launch.clone();
             let project_path = project_path.clone();
-            let project_cfg = project_cfg.clone();
             let rojo_entry = rojo_entry.clone();
             let studio_cfg = studio_cfg.clone();
             let build_hook = Arc::clone(&build_hook);
@@ -295,50 +300,36 @@ pub async fn dev(
                     }
                 }
 
-                let mut open_project = project_cfg;
-                if opens_cloud_place {
-                    if studio_cfg.auto_connect {
-                        tracing::info!(
-                            "Studio auto-connect only works with local place files, connect manually from the Rojo plugin"
-                        );
+                if let Place::Local(file) = &place
+                    && !file.exists()
+                {
+                    tracing::info!(
+                        path = %file.display(),
+                        "building local place before opening Roblox Studio"
+                    );
+                    if let Err(err) =
+                        tools::rojo::build(&rojo_entry, &project_path, file, &[], Some(build_hook))
+                    {
+                        tracing::warn!(%err, "failed to build local place before opening Studio");
+                        return;
                     }
-                } else {
-                    let target_place = open_project
-                        .place_file
-                        .clone()
-                        .unwrap_or_else(|| open_project.build_output.clone());
-                    if !target_place.exists() {
-                        tracing::info!(
-                            path = %target_place.display(),
-                            "building local place before opening Roblox Studio"
-                        );
-                        if let Err(err) = tools::rojo::build(
-                            &rojo_entry,
-                            &project_path,
-                            &target_place,
-                            &[],
-                            Some(build_hook),
-                        ) {
-                            tracing::warn!(%err, "failed to build local place before opening Studio");
-                            return;
-                        }
-                    }
-                    if let Some(ticket) = &launch {
-                        let install_plugin = !studio::launches_rustudio(&studio_cfg, &rustudio_cfg);
-                        prepare_auto_connect(
-                            ticket,
-                            &rojo_entry,
-                            &target_place,
-                            host,
-                            listen_port,
-                            install_plugin,
-                        );
-                    }
-                    open_project.place_file = Some(target_place);
+                }
+                if studio_cfg.auto_connect {
+                    install_plugin(
+                        &rojo_entry,
+                        studio::launches_rustudio(&studio_cfg, &rustudio_cfg),
+                    );
+                }
+                if let (Place::Local(file), Some(ticket)) = (&place, &launch) {
+                    stamp_place(ticket, file, host, listen_port);
                 }
 
-                if let Err(err) = studio::open_place(&open_project, &studio_cfg, &rustudio_cfg) {
-                    tracing::warn!(%err, "failed to auto-open Roblox Studio");
+                match studio::open_place(&place, &studio_cfg, &rustudio_cfg) {
+                    Ok(_) if matches!(place, Place::Cloud { .. }) => tracing::info!(
+                        "opening a place on Roblox, press Connect in the Rojo (evi) plugin there"
+                    ),
+                    Ok(_) => {}
+                    Err(err) => tracing::warn!(%err, "failed to auto-open Roblox Studio"),
                 }
             });
         })
@@ -347,31 +338,26 @@ pub async fn dev(
     .context("Rojo serve task panicked")?
 }
 
-/// Make sure the installed plugin knows the launch handshake and stamp the
-/// place with this process's token. Failures only cost auto-connect, so they
-/// are logged rather than aborting the launch.
-fn prepare_auto_connect(
-    ticket: &LaunchTicket,
-    rojo_entry: &ToolEntry,
-    place: &Path,
-    host: IpAddr,
-    port: u16,
-    install_plugin: bool,
-) {
-    if install_plugin {
-        // Installing is a no-op when the plugin on disk already matches this build,
-        // so Studio instances that are already open aren't forced to reload it.
-        if let Err(err) = tools::rojo::plugin(rojo_entry, &["install".to_string()]) {
-            tracing::warn!(%err, "failed to install the Rojo Studio plugin, auto-connect may not work");
-        }
-    } else {
+/// Make sure the installed plugin is the one of this evi. A failure only costs
+/// the connection, so it is logged rather than aborting the launch.
+fn install_plugin(rojo_entry: &ToolEntry, in_rustudio: bool) {
+    if in_rustudio {
         // `rojo plugin install` writes to Roblox Studio's plugins folder, which
         // Rustudio doesn't read, and fails outright on Linux.
         tracing::debug!(
             "opening Rustudio, load evi's plugin there with `studio.args = [\"--plugin\", FILE]`"
         );
+        return;
     }
+    // Installing is a no-op when the plugin on disk already matches this build,
+    // so Studio instances that are already open aren't forced to reload it.
+    if let Err(err) = tools::rojo::plugin(rojo_entry, &["install".to_string()]) {
+        tracing::warn!(%err, "failed to install the Rojo Studio plugin, connecting may not work");
+    }
+}
 
+/// Stamp the place with this process's token, so that Studio connects by itself.
+fn stamp_place(ticket: &LaunchTicket, place: &Path, host: IpAddr, port: u16) {
     match ticket.stamp_place(place, host, port) {
         Ok(()) => tracing::debug!(path = %place.display(), "stamped place with launch token"),
         Err(err) => tracing::warn!(
