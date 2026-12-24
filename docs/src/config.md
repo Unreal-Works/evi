@@ -5,8 +5,7 @@ with a `#` in front have no default.
 
 evi reads `evi.toml` from the folder that you run it in. `--config` picks another file.
 Paths in it start from the folder that you run evi in. evi stops at a setting
-that it doesn't know under `[build]`, `[assets]`, `[rbx]`, `[fmt]`, `[lint]`, `[analyze]` and
-`[tools]`.
+that it doesn't know under `[build]`, `[rbx]`, `[fmt]`, `[lint]`, `[analyze]` and `[tools]`.
 Anywhere else it says nothing, but your editor can.
 
 ## In your editor
@@ -118,53 +117,6 @@ lint_on_sync = false
 intercept_open = true
 ```
 
-## Assets
-
-[Assets](assets.md) are on when this section is there:
-
-```toml
-[assets]
-# A folder, or a glob such as "assets/**/*.png"
-path = "assets"
-
-# The module that evi writes
-output = "src/shared/assets.luau"
-
-# "nested" for assets.ui.coin, "flat" for assets["ui/coin"]
-style = "nested"
-
-# Keep file extensions in the names, as in assets.ui["coin.png"]
-extensions = false
-
-# Content values instead of strings
-content = false
-
-# Also write a .d.ts file next to the module
-typescript = false
-
-# Clean up the edges of transparent images
-bleed = true
-
-# Assets on Roblox that have no file here
-[assets.existing]
-# "ui/robux.png" = 123456789
-```
-
-For more than one module, give each folder a section. They replace `path`, `output` and
-`existing` above:
-
-```toml
-[assets.inputs.icons]
-path = "icons"
-output = "src/client/icons.luau"
-# bleed = false
-# existing = { "robux.png" = 123456789 }
-
-[assets.inputs.sounds]
-path = "sounds/**/*.ogg"
-output = "src/shared/sounds.luau"
-```
-
 ## Roblox
 
 What [`evi rbx`](rbx.md) needs to know:
@@ -177,12 +129,58 @@ What [`evi rbx`](rbx.md) needs to know:
 # Who owns the game, and so its assets: a "group" or a "user"
 # creator = { type = "group", id = 1234567 }
 
-# The module that evi writes, with the IDs of everything below
-# output = "src/shared/shop.luau"
+# The module that evi writes, with the assets and IDs of everything below.
+# This is the default with [rbx.assets]. Otherwise, there is no module without it.
+# output = "src/shared/roblox.luau"
+
+# Also write a .d.ts file next to the module
+typescript = false
 
 # Who pays for badges past the free ones, instead of the owner: "group" or "user"
 # badge_payment_source = "user"
 ```
+
+### Assets
+
+[Assets](assets.md) are on when this section is there. They need nothing else under
+`[rbx]` until you upload them:
+
+```toml
+[rbx.assets]
+# A folder, or a glob such as "assets/**/*.png"
+path = "assets"
+
+# "nested" for assets.ui.coin, "flat" for assets["ui/coin"]
+style = "nested"
+
+# Keep file extensions in the names, as in assets.ui["coin.png"]
+extensions = false
+
+# Content values instead of strings
+content = false
+
+# Clean up the edges of transparent images
+bleed = true
+
+# Assets on Roblox that have no file here
+[rbx.assets.existing]
+# "ui/robux.png" = 123456789
+```
+
+For more than one folder, give each a section. They replace `path` and `existing` above,
+and each gets a table, such as `assets.icons`:
+
+```toml
+[rbx.assets.inputs.icons]
+path = "icons"
+# bleed = false
+# existing = { "robux.png" = 123456789 }
+
+[rbx.assets.inputs.sounds]
+path = "sounds/**/*.ogg"
+```
+
+### The game
 
 Passes, products and badges have a section each, with a name of your own in it, such as
 `shard_pouch`. Only the settings without a `#` are required. What you leave out stays
@@ -246,7 +244,7 @@ name = "Lobby"
 ```
 
 A copy of the game has a `universe` of its own, and anything else under `[rbx]` that is
-different there:
+different there, apart from `output`, `typescript` and `assets`:
 
 ```toml
 [rbx.environments.dev]

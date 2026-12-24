@@ -8,7 +8,7 @@ use anyhow::{Context, Result, bail};
 use crate::assets;
 use crate::cli::ToolName;
 use crate::config::{
-    AssetsConfig, AutoOpen, DEFAULT_CONFIG_FILE, EviConfig, ToolEntry, render_default_toml,
+    AutoOpen, DEFAULT_CONFIG_FILE, DEFAULT_MODULE, EviConfig, ToolEntry, render_default_toml,
 };
 use crate::diagnostics::{self, Severity, Summary};
 use crate::launch::{LaunchTicket, RECONNECT_GRACE_PERIOD};
@@ -43,7 +43,7 @@ pub fn init(force: bool, minimal: bool) -> Result<()> {
             .unwrap_or_else(|| "roblox-project".to_string());
         scaffold_starter_project(&cwd_name)?;
     }
-    ignore_in_git(&AssetsConfig::default().output)?;
+    ignore_in_git(Path::new(DEFAULT_MODULE))?;
 
     Ok(())
 }
@@ -87,7 +87,7 @@ fn scaffold_starter_project(project_name: &str) -> Result<()> {
         (
             ".gitignore",
             "# Installed or written by evi\n/Packages/\n/ServerPackages/\n/DevPackages/\n\
-             /build/\n/coverage/\n/src/shared/assets.luau\n\n# Secrets\n.env\n",
+             /build/\n/coverage/\n/src/shared/roblox.luau\n\n# Secrets\n.env\n",
         ),
         // Both sides of a merge are always wanted.
         (".gitattributes", "evi.lock merge=union\n"),
@@ -185,6 +185,7 @@ fn detect_rojo_project() -> Option<String> {
 
 pub async fn dev(
     config: &EviConfig,
+    config_path: Option<&Path>,
     port: Option<u16>,
     no_syncback: bool,
     open_override: Option<bool>,
@@ -227,7 +228,7 @@ pub async fn dev(
         None
     };
 
-    assets::watch(config, true);
+    assets::watch(config, config_path, true);
 
     let syncback_enabled = config.bridge.enabled && config.bridge.syncback && !no_syncback;
     let evi_hook = rojo_bridge::build_rojo_hook(syncback_enabled, launch.clone());

@@ -91,7 +91,7 @@ game:
 ```text
 /build/
 /coverage/
-/src/shared/assets.luau
+/src/shared/roblox.luau
 ```
 
 With Wally packages, add `/Packages/`, `/ServerPackages/` and `/DevPackages/`.

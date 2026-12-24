@@ -16,13 +16,13 @@ const GAME: &str = r#"
 [project]
 rojo_project = "default.project.json"
 
-[assets]
-path = "assets"
-output = "src/assets.luau"
-
 [rbx]
 universe = 5
 creator = { type = "group", id = 7 }
+output = "src/roblox.luau"
+
+[rbx.assets]
+path = "assets"
 
 [rbx.game]
 name = "My Game"
@@ -209,6 +209,48 @@ fn publish_builds_every_place_with_uploaded_assets_only() {
     );
 }
 
+/// The source of the module in a place that was published.
+fn published_module(request: &Request) -> String {
+    let place = rbx_binary::from_reader(request.body.as_slice()).expect("a place");
+    let module = place
+        .descendants()
+        .find(|child| child.name == "roblox")
+        .expect("the module");
+    match &module.properties[&"Source".into()] {
+        rbx_dom_weak::types::Variant::String(source) => source.clone(),
+        other => panic!("{other:?}"),
+    }
+}
+
+#[test]
+fn a_copy_of_the_game_gets_the_assets_of_its_owner() {
+    let project = project(&format!(
+        "{}\n[rbx.environments.dev]\nuniverse = 5\ncreator.id = 8\n",
+        GAME.replace("universe = 5", "universe = 6")
+    ));
+    let (roblox, _) = on_roblox();
+    project.write("assets/coin.png", PNG);
+    let hash = asphalt::hash::Hash::new_from_bytes(PNG).to_string();
+    project.write(
+        "evi.lock",
+        format!(
+            "version = 1\n\n[assets.\"group:7\"]\n{hash} = 777\n\n[assets.\"group:8\"]\n{hash} = 888\n"
+        ),
+    );
+
+    let args = ["rbx", "publish", "start", "--env", "dev", "--yes"];
+    succeed(&project, &roblox, &args);
+    let published = sent(&roblox).pop().expect("the place");
+    let module = published_module(&published);
+    assert!(module.contains("coin = \"rbxassetid://888\""), "{module}");
+    // It still knows both games.
+    assert!(module.contains("Universe = { Id = 6 }"), "{module}");
+    assert!(module.contains("[5] = {"), "{module}");
+    // The assets of the game itself come back.
+    let module = project.read("src/roblox.luau");
+    assert!(!module.contains("rbxassetid://888"), "{module}");
+}
+
 #[test]
 fn development_files_are_never_published() {
     let project = project(GAME);
@@ -351,6 +393,7 @@ fn import_describes_a_game_that_exists() {
     assert!(sent(&roblox).is_empty(), "an import only reads");
 
     let config = project.read("evi.toml");
+    assert!(config.starts_with("#:schema "), "{config}");
     for part in [
         "universe = 5\n",
         "creator = { type = \"group\", id = 7 }",
@@ -360,6 +403,7 @@ fn import_describes_a_game_that_exists() {
         "[rbx.products.shard_pouch_2]",
         "[rbx.badges.first_win]\nname = \"First Win\"\n",
         "[rbx.places.lobby]",
+        "[rbx.assets]\n",
     ] {
         assert!(config.contains(part), "{part} is not in {config}");
     }

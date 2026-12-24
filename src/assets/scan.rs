@@ -26,7 +26,7 @@ impl Source {
     pub fn parse(path: &str) -> Result<Self> {
         let path = path.trim_end_matches('/');
         if path.is_empty() {
-            bail!("the path of [assets] is empty");
+            bail!("the path of [rbx.assets] is empty");
         }
         let is_glob = |text: &str| text.contains(['*', '?', '[', '{']);
         if !is_glob(path) {
@@ -37,12 +37,12 @@ impl Source {
         }
         let root: PathBuf = path.split('/').take_while(|part| !is_glob(part)).collect();
         if root.as_os_str().is_empty() {
-            bail!("the path of [assets] has to start with a folder, not {path}");
+            bail!("the path of [rbx.assets] has to start with a folder, not {path}");
         }
         let matcher = GlobBuilder::new(path)
             .literal_separator(true)
             .build()
-            .with_context(|| format!("invalid glob in [assets]: {path}"))?
+            .with_context(|| format!("invalid glob in [rbx.assets]: {path}"))?
             .compile_matcher();
         Ok(Self {
             root,

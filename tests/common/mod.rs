@@ -17,7 +17,7 @@ pub const PNG: &[u8] = &[
 ];
 pub const SVG: &str = "<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"4\" height=\"3\">\
                    <rect width=\"4\" height=\"3\" fill=\"red\"/></svg>\n";
-pub const MODULE: &str = "src/shared/assets.luau";
+pub const MODULE: &str = "src/shared/roblox.luau";
 
 pub struct Project {
     pub root: PathBuf,

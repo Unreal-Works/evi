@@ -136,13 +136,13 @@ fn a_typo_is_an_error() {
 }
 
 #[test]
-fn generated_modules_have_the_same_format() {
+fn the_generated_module_has_the_same_format() {
     let project = Project::new();
     configure(&project, "[fmt]\nindent_type = \"Spaces\"");
     project.write("assets/ui/coin.png", PNG);
     passes(&project, &["build", "--local"]);
     let module = project.read(MODULE);
-    assert!(module.contains("\n    ui = {"), "{module}");
+    assert!(module.contains("\n        ui = {"), "{module}");
 }
 
 /// Opens `file` in `evi lsp` run from the project's folder. Returns the edits of

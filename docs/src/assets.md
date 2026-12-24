@@ -3,14 +3,15 @@
 Put images and sounds in `assets/` and use them right away without uploading to Roblox:
 
 ```luau
-local assets = require(ReplicatedStorage.Shared.assets)
+local Roblox = require(ReplicatedStorage.Shared.roblox)
 
-imageLabel.Image = assets.ui.coin -- assets/ui/coin.png
+imageLabel.Image = Roblox.assets.ui.coin -- assets/ui/coin.png
 ```
 
-evi writes `src/shared/assets.luau` from the files in the folder, and `evi dev` keeps
+evi writes `src/shared/roblox.luau` from the files in the folder, and `evi dev` keeps
 it up to date while you add, change and rename them. SVGs are drawn as images. The
-module can always be made again, so Git should ignore it, like Wally's packages.
+module can always be made again, so Git should ignore it, like Wally's packages. It also
+has the [passes, products and badges](rbx.md#passes-products-and-badges) of the game.
 
 ## Before a file is on Roblox
 
@@ -40,15 +41,28 @@ files in it, the module prints a warning on the live server.
 
 ## Settings
 
-`path` and `output` say where the files are and where the module goes:
+`path` says where the files are and `output` where the module goes:
 
 ```toml
-[assets]
+[rbx]
+output = "src/shared/roblox.luau"
+
+[rbx.assets]
 path = "assets"
-output = "src/shared/assets.luau"
 ```
 
-[evi.toml](config.md#assets) lists the others, such as a module for each of several
-folders.
+[evi.toml](config.md#assets) lists the others, such as more than one folder.
 
 IDs are kept in [`evi.lock`](rbx.md#evilock).
+
+## From `[assets]` to `[rbx.assets]`
+
+evi used to write one module for assets and another for the IDs of products and the
+like. Now it stops at an `[assets]` section and shows what to write instead:
+
+- The settings go under `[rbx.assets]`, but `output` and `typescript` go under `[rbx]`.
+- `require(Shared.assets)` becomes `require(Shared.roblox).assets`.
+- With `inputs`, each folder is a table in there instead of a module.
+- Delete the old module and add the new one to `.gitignore`.
+
+`evi.lock` stays as it is, so nothing is uploaded again.

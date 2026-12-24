@@ -42,10 +42,7 @@ pub struct EviConfig {
     pub rustudio: RustudioConfig,
     /// Settings for `evi test`.
     pub test: TestConfig,
-    /// Files that evi makes available to the game. Off without the section.
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub assets: Option<AssetsConfig>,
-    /// The game on Roblox, for `evi rbx`.
+    /// What the game has on Roblox, and the module that names it.
     pub rbx: RbxConfig,
 }
 
@@ -313,22 +310,18 @@ pub struct CoverageThreshold {
 pub struct AssetsConfig {
     /// Folder with the asset files, or a glob such as `assets/**/*.png`.
     pub path: String,
-    /// The Luau module that names them. evi writes it, Git should ignore it.
-    pub output: PathBuf,
     /// How folders look in the module.
     pub style: AssetStyle,
     /// Keep file extensions in the names.
     pub extensions: bool,
     /// Use `Content` values instead of strings.
     pub content: bool,
-    /// Also write a `.d.ts` file next to the module.
-    pub typescript: bool,
     /// Fill transparent pixels with nearby colors, for clean edges in Studio.
     pub bleed: bool,
     /// Assets that are already on Roblox and have no file here.
     pub existing: BTreeMap<String, u64>,
-    /// More than one folder, each with a module of its own. When this is set,
-    /// `path`, `output` and `existing` above are not used.
+    /// More than one folder, each in a table with a name of your own:
+    /// `assets.icons`. When this is set, `path` and `existing` above are not used.
     pub inputs: BTreeMap<String, AssetInput>,
 }
 
@@ -336,11 +329,9 @@ impl Default for AssetsConfig {
     fn default() -> Self {
         Self {
             path: "assets".to_string(),
-            output: PathBuf::from("src/shared/assets.luau"),
             style: AssetStyle::Nested,
             extensions: false,
             content: false,
-            typescript: false,
             bleed: true,
             existing: BTreeMap::new(),
             inputs: BTreeMap::new(),
@@ -349,18 +340,18 @@ impl Default for AssetsConfig {
 }
 
 impl AssetsConfig {
-    /// Every folder and the module that it goes into.
-    pub fn inputs(&self) -> Vec<AssetInput> {
+    /// Every folder, with the name of its table unless it is the only one.
+    pub fn inputs(&self) -> Vec<(Option<String>, AssetInput)> {
         if self.inputs.is_empty() {
-            vec![AssetInput {
+            let input = AssetInput {
                 path: self.path.clone(),
-                output: self.output.clone(),
                 bleed: None,
                 existing: self.existing.clone(),
-            }]
-        } else {
-            self.inputs.values().cloned().collect()
+            };
+            return vec![(None, input)];
         }
+        let inputs = self.inputs.clone().into_iter();
+        inputs.map(|(name, input)| (Some(name), input)).collect()
     }
 }
 
@@ -369,9 +360,7 @@ impl AssetsConfig {
 pub struct AssetInput {
     /// Folder with the asset files, or a glob such as `assets/**/*.png`.
     pub path: String,
-    /// The Luau module that names them. evi writes it, Git should ignore it.
-    pub output: PathBuf,
-    /// Overrides `bleed` of [assets].
+    /// Overrides `bleed` of [rbx.assets].
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub bleed: Option<bool>,
     /// Assets that are already on Roblox and have no file here.
@@ -388,6 +377,9 @@ pub enum AssetStyle {
     Flat,
 }
 
+/// Where evi writes the module when there are assets and `output` isn't set.
+pub const DEFAULT_MODULE: &str = "src/shared/roblox.luau";
+
 /// The game's side on Roblox.
 #[derive(Debug, Clone, Default, Serialize, Deserialize, JsonSchema)]
 #[serde(default, deny_unknown_fields)]
@@ -398,9 +390,17 @@ pub struct RbxConfig {
     /// Who owns the game, and so who its assets belong to.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub creator: Option<Creator>,
-    /// The Luau module with the IDs of everything below.
+    /// The Luau module that names everything below. evi writes it, Git should
+    /// ignore it. With [rbx.assets], this is `src/shared/roblox.luau` by default.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub output: Option<PathBuf>,
+    /// Also write a `.d.ts` file next to the module.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub typescript: bool,
+    /// Files that evi makes available to the game, with or without a `universe`.
+    /// Off without the section.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub assets: Option<AssetsConfig>,
     /// Who pays for badges past the free ones of the day: the owner of the game
     /// unless this says otherwise.
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -595,6 +595,12 @@ pub struct PlaceConfig {
 }
 
 impl RbxConfig {
+    /// The module that evi writes, if the project has one.
+    pub fn module(&self) -> Option<&Path> {
+        let default = self.assets.as_ref().map(|_| Path::new(DEFAULT_MODULE));
+        self.output.as_deref().or(default)
+    }
+
     /// The settings for one of the environments, or for the game itself.
     pub fn environment(&self, name: Option<&str>) -> Result<Self> {
         let Some(name) = name else {
@@ -610,6 +616,15 @@ impl RbxConfig {
                 }
             );
         };
+
+        for setting in SAME_EVERYWHERE {
+            if changes.contains_key(setting) {
+                bail!(
+                    "[rbx.environments.{name}] can't have its own {setting}, because every copy \
+                     of the game shares one module"
+                );
+            }
+        }
 
         let mut base = self.clone();
         base.environments.clear();
@@ -649,6 +664,9 @@ impl RbxConfig {
         Ok(environment)
     }
 }
+
+/// Settings under [rbx] that an environment can't change.
+pub const SAME_EVERYWHERE: [&str; 3] = ["output", "typescript", "assets"];
 
 /// Replace settings with those of an environment, table by table.
 fn merge(base: &mut toml::Table, changes: &toml::Table) {
@@ -870,6 +888,9 @@ impl EviConfig {
 
         let raw = fs::read_to_string(&path)
             .with_context(|| format!("failed to read config file {}", path.display()))?;
+        if let Some(message) = moved_assets(&raw) {
+            bail!("{} is from an older evi. {message}", path.display());
+        }
         let parsed: Self = toml::from_str(&raw)
             .with_context(|| format!("failed to parse config file {}", path.display()))?;
         // These go to the tools as they are, so only the tools know what is valid.
@@ -911,6 +932,84 @@ fn removed_settings(raw: &str) -> Vec<(&'static str, &'static str)> {
     .collect()
 }
 
+/// What to write instead of the [assets] section of older versions. Without this,
+/// evi would ignore it, and the game would lose its assets.
+fn moved_assets(raw: &str) -> Option<String> {
+    let config: toml::Table = toml::from_str(raw).ok()?;
+    let mut assets = config.get("assets")?.as_table()?.clone();
+    let rbx = config.get("rbx").and_then(toml::Value::as_table);
+    if rbx.is_some_and(|rbx| rbx.contains_key("assets")) {
+        return Some(
+            "[assets] is now [rbx.assets], which is there too, so remove [assets].".into(),
+        );
+    }
+
+    let mut old_modules = Vec::new();
+    let mut take_output = |table: &mut toml::Table| {
+        if let Some(toml::Value::String(output)) = table.remove("output") {
+            old_modules.push(output);
+        }
+    };
+    match assets.get_mut("inputs") {
+        Some(toml::Value::Table(inputs)) if !inputs.is_empty() => {
+            let inputs = inputs.iter_mut().map(|(_, input)| input);
+            inputs
+                .filter_map(toml::Value::as_table_mut)
+                .for_each(take_output);
+            // It wasn't used next to these.
+            assets.remove("output");
+        }
+        _ => take_output(&mut assets),
+    }
+    if old_modules.is_empty() {
+        old_modules.push("src/shared/assets.luau".to_string());
+    }
+
+    // What has to go under [rbx] itself.
+    let mut settings = toml::Table::new();
+    let output = rbx.and_then(|rbx| rbx.get("output")?.as_str());
+    let module = match output {
+        Some(output) => output.to_string(),
+        None => match old_modules[0].rsplit_once('/') {
+            Some((folder, _)) => format!("{folder}/roblox.luau"),
+            None => "roblox.luau".to_string(),
+        },
+    };
+    if output.is_none() && module != DEFAULT_MODULE {
+        settings.insert("output".to_string(), module.clone().into());
+    }
+    if let Some(typescript) = assets.remove("typescript") {
+        settings.insert("typescript".to_string(), typescript);
+    }
+
+    let mut lines = String::new();
+    if !settings.is_empty() {
+        lines += &format!("[rbx]\n{settings}\n");
+    }
+    let assets = toml::Table::from_iter([("assets".to_string(), assets.into())]);
+    lines += &toml::Table::from_iter([("rbx".to_string(), assets.into())]).to_string();
+    let lines: String = lines
+        .lines()
+        .map(|line| match line {
+            "" => "\n".to_string(),
+            line => format!("  {line}\n"),
+        })
+        .collect();
+    let merge = match rbx {
+        Some(_) if !settings.is_empty() => {
+            " with this, where the lines under [rbx] go into the one you have"
+        }
+        _ => " with this",
+    };
+    Some(format!(
+        "[assets] is now [rbx.assets], and assets are in the same module as everything else on \
+         Roblox. Replace [assets]{merge}:\n\n{lines}\nIn your code, use `.assets` of {module} \
+         instead of {}, and delete the old file. evi.lock stays as it is, so nothing is uploaded \
+         again.",
+        old_modules.join(" and "),
+    ))
+}
+
 pub fn render_default_toml(rojo_project: &str) -> String {
     let default_project = ProjectConfig::default().rojo_project;
     let mut out = format!("#:schema {}\n\n", crate::schema::URL);
@@ -920,7 +1019,7 @@ pub fn render_default_toml(rojo_project: &str) -> String {
             toml::Value::from(rojo_project)
         ));
     }
-    out.push_str("[assets]\n");
+    out.push_str("[rbx.assets]\n");
     out
 }
 
@@ -976,9 +1075,9 @@ mod tests {
         assert!(parsed.tools.rojo.enabled);
         assert!(parsed.rustudio.bin.is_none());
         assert!(parsed.rustudio.args.is_empty());
-        let assets = parsed.assets.expect("assets are on by default");
+        assert_eq!(parsed.rbx.module(), Some(Path::new(DEFAULT_MODULE)));
+        let assets = parsed.rbx.assets.expect("assets are on by default");
         assert_eq!(assets.path, AssetsConfig::default().path);
-        assert_eq!(assets.output, AssetsConfig::default().output);
         assert!(parsed.rbx.creator.is_none());
         assert!(parsed.test.jest.is_none());
         assert_eq!(parsed.test.jest_path, ["ReplicatedStorage", "Jest"]);
@@ -1016,18 +1115,71 @@ mod tests {
     #[test]
     fn assets_need_the_section() {
         let parsed: EviConfig = toml::from_str("").expect("parse");
-        assert!(parsed.assets.is_none());
+        assert!(parsed.rbx.assets.is_none());
+        assert!(parsed.rbx.module().is_none());
 
         let parsed: EviConfig = toml::from_str(
-            "[assets]\n[assets.inputs.ui]\npath = \"ui\"\noutput = \"src/ui.luau\"\n\n\
-             [rbx]\ncreator = { type = \"group\", id = 7 }\n",
+            "[rbx]\ncreator = { type = \"group\", id = 7 }\noutput = \"src/ids.luau\"\n\n\
+             [rbx.assets.inputs.ui]\npath = \"icons\"\n",
         )
         .expect("parse");
-        let inputs = parsed.assets.expect("assets").inputs();
+        assert_eq!(parsed.rbx.module(), Some(Path::new("src/ids.luau")));
+        let inputs = parsed.rbx.assets.expect("assets").inputs();
         assert_eq!(inputs.len(), 1);
-        assert_eq!(inputs[0].path, "ui");
+        assert_eq!(inputs[0].0.as_deref(), Some("ui"));
+        assert_eq!(inputs[0].1.path, "icons");
         let creator = parsed.rbx.creator.expect("creator");
         assert_eq!(creator.to_string(), "group:7");
+    }
+
+    /// The message has to be right for whoever pastes it.
+    #[test]
+    fn old_assets_come_with_their_replacement() {
+        let moved = |raw: &str| {
+            let message = moved_assets(raw).expect("a message");
+            let lines: Vec<_> = message
+                .lines()
+                .filter_map(|line| line.strip_prefix("  "))
+                .collect();
+            let config: EviConfig = toml::from_str(&lines.join("\n")).expect("valid lines");
+            assert!(moved_assets(&lines.join("\n")).is_none());
+            (message, config.rbx)
+        };
+
+        let (message, rbx) = moved("[assets]\n");
+        assert_eq!(rbx.module(), Some(Path::new(DEFAULT_MODULE)));
+        assert!(rbx.output.is_none(), "{message}");
+        assert!(message.contains("instead of src/shared/assets.luau"));
+
+        let (message, rbx) = moved(
+            "[assets]\npath = \"art\"\noutput = \"src/gen/assets.luau\"\nextensions = true\n\
+             typescript = true\nexisting = { \"a.png\" = 1 }\n\n[rbx]\nuniverse = 5\n",
+        );
+        assert_eq!(
+            rbx.output.as_deref(),
+            Some(Path::new("src/gen/roblox.luau"))
+        );
+        assert!(rbx.typescript);
+        assert!(message.contains("go into the one you have"), "{message}");
+        let assets = rbx.assets.expect("assets");
+        assert_eq!(assets.path, "art");
+        assert!(assets.extensions);
+        assert_eq!(assets.existing["a.png"], 1);
+
+        let (message, rbx) = moved(
+            "[rbx]\noutput = \"src/shop.luau\"\n[assets.inputs.ui]\npath = \"ui\"\n\
+             output = \"src/ui.luau\"\n[assets.inputs.sfx]\npath = \"sfx\"\n\
+             output = \"src/sfx.luau\"\nbleed = false\n",
+        );
+        assert!(rbx.output.is_none(), "it is there already: {message}");
+        assert!(
+            message.contains("src/shop.luau instead of src/sfx.luau and src/ui.luau"),
+            "{message}"
+        );
+        assert_eq!(rbx.assets.expect("assets").inputs["sfx"].bleed, Some(false));
+
+        assert!(moved_assets("[assets]\n[rbx.assets]\n").is_some());
+        assert!(moved_assets("[rbx.assets]\npath = \"art\"\n").is_none());
     }
 
     #[test]
@@ -1040,7 +1192,9 @@ mod tests {
              name_prefix = \"[dev] \"\ngame.private_server_cost = 0\n\n\
              [rbx.environments.live]\nuniverse = 1\n\n\
              [rbx.environments.typo]\nuniverse = 3\nproduct = 1\n\n\
-             [rbx.environments.empty]\n",
+             [rbx.environments.art]\nuniverse = 4\nassets.path = \"dev\"\n\n\
+             [rbx.environments.empty]\n\n\
+             [rbx.assets]\npath = \"art\"\n",
         )
         .expect("parse");
         let rbx = &parsed.rbx;
@@ -1052,6 +1206,7 @@ mod tests {
         let dev = rbx.environment(Some("dev")).expect("dev");
         assert_eq!(dev.universe, Some(2));
         assert_eq!(dev.creator, rbx.creator);
+        assert_eq!(dev.assets.expect("assets").path, "art");
         assert_eq!(dev.products["coins"].name, "Coins");
         assert_eq!(dev.products["coins"].price, 1);
         assert_eq!(dev.products["coins"].id, None, "the ID is another game's");
@@ -1060,7 +1215,7 @@ mod tests {
         assert_eq!(game.name.as_deref(), Some("[dev] Mine"));
         assert_eq!(game.private_server_cost, Some(PrivateServerCost::Robux(0)));
 
-        for name in ["live", "typo", "empty", "missing"] {
+        for name in ["live", "typo", "art", "empty", "missing"] {
             assert!(rbx.environment(Some(name)).is_err(), "{name}");
         }
     }

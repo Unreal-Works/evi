@@ -29,7 +29,7 @@ fn game() -> Project {
 
 /// evi.toml ending with an [rbx] that has nothing in it.
 fn without_creator(config: &str) -> String {
-    let end = config.find("[rbx]").expect("template has [rbx]");
+    let end = config.find("[rbx]").expect("config has [rbx]");
     format!("{}[rbx]", &config[..end])
 }
 

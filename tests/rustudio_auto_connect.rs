@@ -177,7 +177,7 @@ impl DevSession {
                 "[project]\nbuild_output = \"build/game.rbxl\"\n\n\
                  [studio]\nauto_open = {auto_open}\nauto_connect = {auto_connect}\n\
                  bin = {:?}\nargs = [{rustudio_args}]\n\n\
-                 [assets]\npath = \"assets\"\noutput = \"src/assets.luau\"\n\n\
+                 [rbx]\noutput = \"src/roblox.luau\"\nassets.path = \"assets\"\n\n\
                  [bridge]\nlisten_port = {}\n",
                 rustudio.display().to_string(),
                 free_port(),
