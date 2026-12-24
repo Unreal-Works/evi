@@ -13,7 +13,7 @@ use reqwest::multipart::{Form, Part};
 use reqwest::{RequestBuilder, StatusCode};
 use serde::Deserialize;
 use serde_json::{Value, json};
-use tokio::time::{Instant, sleep, sleep_until};
+use tokio::time::{Instant, sleep, sleep_until, timeout};
 
 use super::items::{DISABLED, Item, Kind, devices_field};
 use crate::config::{Creator, CreatorType, Device};
@@ -32,6 +32,8 @@ const MAX_ATTEMPTS_AFTER_ERROR: u32 = 3;
 const MAX_WAIT: Duration = Duration::from_secs(120);
 /// How long Roblox gets to process an upload.
 const PROCESSING_TIME: Duration = Duration::from_secs(180);
+/// `evi dev` waits for this before it starts.
+const START_PLACE_TIME: Duration = Duration::from_secs(5);
 const MAX_NAME_LENGTH: usize = 50;
 /// Roblox fails to make a badge while it is still busy with the last one.
 const PAUSE_AFTER_BADGE: Duration = Duration::from_secs(3);
@@ -155,6 +157,23 @@ struct Asset {
 struct Moderation {
     #[serde(default)]
     moderation_state: String,
+}
+
+/// The place that players of a game start in. Roblox tells this to everyone, also
+/// for a private game, so it takes no key.
+pub async fn start_place(universe: u64) -> Result<u64> {
+    let client = Client::new(String::new())?;
+    let url = format!("{}/v1/universes/{universe}", client.develop_base);
+    let request = client.send(Repeat::Public, || client.http.get(&url));
+    let Ok(body) = timeout(START_PLACE_TIME, request).await else {
+        bail!("Roblox takes too long to answer");
+    };
+    let body = body?;
+    serde_json::from_str::<Value>(&body)
+        .ok()
+        .and_then(|game| game["rootPlaceId"].as_u64())
+        .filter(|id| *id != 0)
+        .ok_or_else(|| unexpected(&body).into())
 }
 
 impl Client {

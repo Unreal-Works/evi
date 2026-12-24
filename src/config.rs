@@ -6,7 +6,7 @@ use std::path::{Path, PathBuf};
 
 use anyhow::{Context, Result, bail};
 use clap::ValueEnum;
-use schemars::JsonSchema;
+use schemars::{JsonSchema, Schema, SchemaGenerator, json_schema};
 use serde::{Deserialize, Serialize};
 
 pub const DEFAULT_CONFIG_FILE: &str = "evi.toml";
@@ -92,7 +92,8 @@ pub struct BuildConfig {
 #[serde(default)]
 pub struct StudioConfig {
     /// Open Studio with `evi dev`: true for the place on this computer, or the ID
-    /// of a place on Roblox, which has to be in the game of `rbx.universe`.
+    /// of a place on Roblox, which has to be in the game of `rbx.universe`. With
+    /// -1, evi looks up the place that players of that game start in.
     pub auto_open: AutoOpen,
     /// Make the Studio instance opened by `evi dev` connect to its dev server
     /// automatically. Only applies to local place files.
@@ -122,12 +123,36 @@ impl Default for StudioConfig {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(
     untagged,
-    expecting = "expected true, false or the ID of a place on Roblox"
+    expecting = "expected true, false, the ID of a place on Roblox, or -1 to look it up"
 )]
 pub enum AutoOpen {
     /// The place on this computer, or nothing.
     Local(bool),
     Place(NonZeroU64),
+    /// The place that players start in.
+    Start(#[schemars(schema_with = "minus_one")] MinusOne),
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(try_from = "i64", into = "i64")]
+pub struct MinusOne;
+
+impl TryFrom<i64> for MinusOne {
+    type Error = &'static str;
+
+    fn try_from(value: i64) -> Result<Self, Self::Error> {
+        if value == -1 { Ok(Self) } else { Err("not -1") }
+    }
+}
+
+impl From<MinusOne> for i64 {
+    fn from(_: MinusOne) -> Self {
+        -1
+    }
+}
+
+fn minus_one(_: &mut SchemaGenerator) -> Schema {
+    json_schema!({ "const": -1 })
 }
 
 impl Default for AutoOpen {
@@ -940,8 +965,9 @@ mod tests {
             parse("1234567890").unwrap(),
             AutoOpen::Place(NonZeroU64::new(1234567890).unwrap())
         );
+        assert_eq!(parse("-1").unwrap(), AutoOpen::Start(MinusOne));
         // game.PlaceId is 0 in a place that isn't on Roblox.
-        for wrong in ["0", "-1", "\"local\"", "\"1234567890\""] {
+        for wrong in ["0", "-2", "\"local\"", "\"1234567890\""] {
             let error = parse(wrong).expect_err(wrong).to_string();
             assert!(error.contains("the ID of a place on Roblox"), "{error}");
         }

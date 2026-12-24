@@ -31,8 +31,11 @@ auto_open = 1234567890
 universe = 9876543210
 ```
 
-`rbx.universe` is the game that the place is in. Without it, or when only
-[Rustudio](rustudio.md) is installed, evi opens the local place instead and says why.
+`rbx.universe` is the game that the place is in. With `auto_open = -1`, evi asks Roblox
+for the place that players of the game start in, which needs no API key.
+
+Without `rbx.universe`, when only [Rustudio](rustudio.md) is installed, or when Roblox
+doesn't answer, evi opens the local place instead and says why.
 It can't tell when Studio itself fails to open the place, for example because you
 aren't allowed to edit it.
 

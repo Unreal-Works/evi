@@ -205,14 +205,20 @@ pub async fn dev(
     let studio_cfg = config.studio.clone();
     let rustudio_cfg = config.rustudio.clone();
     let opens = open_override.unwrap_or(studio_cfg.auto_open != AutoOpen::Local(false));
-    let (place, problem) = studio::configured_place(config);
+    let place = match opens {
+        true => Some(studio::configured_place(config).await),
+        false => None,
+    };
 
     // The launch token travels inside the place file, so auto-connect can only
     // be offered when Studio opens a local place that evi can stamp. When
     // restarting evi dev for the same project, restore the previous ticket so
     // an already open Studio launched by evi can reconnect.
-    let launch = if studio_cfg.auto_connect && matches!(place, Place::Local(_)) {
-        if opens {
+    let launch = match &place {
+        _ if !studio_cfg.auto_connect => None,
+        None => LaunchTicket::load_existing(&project_path, host, listen_port).map(Arc::new),
+        Some((Place::Cloud { .. }, _)) => None,
+        Some((Place::Local(_), _)) => {
             match LaunchTicket::load_or_generate(&project_path, host, listen_port) {
                 Ok(ticket) => Some(Arc::new(ticket)),
                 Err(err) => {
@@ -220,11 +226,7 @@ pub async fn dev(
                     None
                 }
             }
-        } else {
-            LaunchTicket::load_existing(&project_path, host, listen_port).map(Arc::new)
         }
-    } else {
-        None
     };
 
     assets::watch(config, true);
@@ -254,14 +256,14 @@ pub async fn dev(
                 syncback = syncback_enabled,
                 "evi serving"
             );
-            if !opens {
+            let Some((place, problem)) = place else {
                 if launch.is_some() {
                     tracing::info!(
                         "ready for the existing Roblox Studio launched by evi to reconnect"
                     );
                 }
                 return;
-            }
+            };
             if let Some(problem) = problem {
                 tracing::warn!("opening the local place instead, because {problem}");
             }
@@ -320,12 +322,12 @@ pub async fn dev(
                     stamp_place(ticket, file, host, listen_port);
                 }
 
-                match studio::open_place(&place, &studio_cfg, &rustudio_cfg) {
-                    Ok(_) if matches!(place, Place::Cloud { .. }) => tracing::info!(
-                        "opening a place on Roblox, press Connect in the Rojo (evi) plugin there"
+                match (studio::open_place(&place, &studio_cfg, &rustudio_cfg), &place) {
+                    (Ok(_), Place::Cloud { place_id, .. }) => tracing::info!(
+                        "opening place {place_id} on Roblox, press Connect in the Rojo (evi) plugin there"
                     ),
-                    Ok(_) => {}
-                    Err(err) => tracing::warn!(%err, "failed to auto-open Roblox Studio"),
+                    (Ok(_), Place::Local(_)) => {}
+                    (Err(err), _) => tracing::warn!(%err, "failed to auto-open Roblox Studio"),
                 }
             });
         })
