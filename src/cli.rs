@@ -383,7 +383,7 @@ pub enum Command {
 
     /// Add packages to the project.
     Add {
-        /// Package specs in the form scope/name or scope/name@version.
+        /// Packages as scope/name, scope/name@version or the URL of a Git repository.
         #[arg(required = true)]
         packages: Vec<String>,
 
@@ -399,6 +399,14 @@ pub enum Command {
         #[arg(long)]
         name: Option<String>,
 
+        /// Tag, branch or commit of a Git repository to use.
+        #[arg(long)]
+        rev: Option<String>,
+
+        /// Folder of the package in a Git repository.
+        #[arg(long)]
+        path: Option<String>,
+
         /// Update wally.toml without syncing installed packages.
         #[arg(long)]
         no_sync: bool,
@@ -406,7 +414,7 @@ pub enum Command {
 
     /// Remove packages from the project.
     Remove {
-        /// Dependency aliases or scope/name identifiers to remove.
+        /// Dependency aliases, scope/name identifiers or URLs of Git repositories to remove.
         #[arg(required = true)]
         packages: Vec<String>,
 
@@ -425,7 +433,7 @@ pub enum Command {
 
     /// Sync installed packages with the lockfile.
     Sync {
-        /// Fail if wally.lock is missing or out of date with wally.toml.
+        /// Fail if the lockfile is missing or out of date with wally.toml.
         #[arg(long)]
         locked: bool,
     },
@@ -436,7 +444,7 @@ pub enum Command {
         #[arg(long, short = 'U')]
         upgrade: bool,
 
-        /// Allow upgrades for specific packages (scope/name or scope/name@req).
+        /// Allow upgrades for specific packages (scope/name, scope/name@req or a Git URL).
         #[arg(long, short = 'P', value_name = "PACKAGE")]
         upgrade_package: Vec<String>,
 
@@ -448,7 +456,7 @@ pub enum Command {
     /// Alias for `add` when packages are given, or `sync` when none are given.
     #[command(alias = "i", hide = true)]
     Install {
-        /// Package specs in the form scope/name or scope/name@version.
+        /// Packages as scope/name, scope/name@version or the URL of a Git repository.
         packages: Vec<String>,
 
         /// Add packages to dev-dependencies.
@@ -463,11 +471,19 @@ pub enum Command {
         #[arg(long, conflicts_with = "locked")]
         name: Option<String>,
 
+        /// Tag, branch or commit of a Git repository to use.
+        #[arg(long, conflicts_with = "locked")]
+        rev: Option<String>,
+
+        /// Folder of the package in a Git repository.
+        #[arg(long, conflicts_with = "locked")]
+        path: Option<String>,
+
         /// Update wally.toml without syncing installed packages.
         #[arg(long, conflicts_with = "locked")]
         no_sync: bool,
 
-        /// Fail if wally.lock is missing or out of date with wally.toml.
+        /// Fail if the lockfile is missing or out of date with wally.toml.
         #[arg(long)]
         locked: bool,
     },

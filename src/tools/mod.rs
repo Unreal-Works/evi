@@ -1,4 +1,5 @@
 mod formatted;
+pub mod git_packages;
 pub mod luau_lsp;
 pub mod package_types;
 pub mod rojo;

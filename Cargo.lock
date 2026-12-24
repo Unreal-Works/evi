@@ -1322,7 +1322,9 @@ dependencies = [
  "dotenvy",
  "full_moon",
  "getrandom 0.3.4",
+ "git2",
  "globset",
+ "jsonc-parser",
  "rbx_binary",
  "rbx_dom_weak",
  "rbx_xml",
@@ -1339,6 +1341,7 @@ dependencies = [
  "similar",
  "structopt",
  "stylua",
+ "tempfile",
  "tokio",
  "toml 1.2.3+spec-1.1.0",
  "toml_edit 0.22.27",
@@ -5888,7 +5891,7 @@ dependencies = [
 [[package]]
 name = "wally"
 version = "0.4.0-alpha.1"
-source = "git+https://github.com/UpliftGames/wally.git?branch=main#009558bc417f0901b1de3015e5c3f89afed1a933"
+source = "git+https://github.com/UpliftGames/wally.git?rev=009558bc417f0901b1de3015e5c3f89afed1a933#009558bc417f0901b1de3015e5c3f89afed1a933"
 dependencies = [
  "anyhow",
  "blake3 0.3.8",

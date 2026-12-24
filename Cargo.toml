@@ -16,7 +16,9 @@ console = { version = "0.16", default-features = false, features = ["std"] }
 dotenvy = "0.15"
 full_moon = { version = "3.1", features = ["roblox"] }
 getrandom = "0.3"
+git2 = { version = "0.21", features = ["cred", "https", "ssh"] }  # same as Wally
 globset = "0.4"
+jsonc-parser = { version = "0.27", features = ["serde"] }
 librojo = { package = "rojo", path = "vendor/rojo" }
 rbx_binary = "3.0"
 rbx_dom_weak = "4.2"
@@ -33,13 +35,15 @@ serde_yaml = "0.9"
 similar = "2.7"
 structopt = "0.3"
 stylua_lib = { package = "stylua", version = "2.7.0", default-features = false, features = ["editorconfig", "lua52", "lua53", "lua54", "luajit", "luau"] }
+tempfile = "3.27"
 tokio = { version = "1.54", features = ["full"] }
 toml = "1.2"
 toml_edit = "0.22"
 tracing = "0.1"
 tracing-subscriber = { version = "0.3", features = ["env-filter"] }
 walkdir = "2.5"
-wally = { git = "https://github.com/UpliftGames/wally.git", branch = "main" }
+# Pinned, because packages from Git use the registry that Wally has for its own tests.
+wally = { git = "https://github.com/UpliftGames/wally.git", rev = "009558bc417f0901b1de3015e5c3f89afed1a933" }
 
 [build-dependencies]
 cmake = "0.1"

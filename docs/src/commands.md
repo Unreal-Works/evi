@@ -99,17 +99,20 @@ Check types. Takes `-- <PATHS>`.
 
 ## evi add
 
-Add packages: `evi add scope/name` or `scope/name@version`. See
-[Packages](packages.md).
+Add packages: `evi add scope/name`, `scope/name@version` or the URL of a Git repository.
+See [Packages](packages.md).
 
 - `--dev`: to `dev-dependencies`.
 - `--server`: to `server-dependencies`.
 - `--name <NAME>`: another name in `wally.toml`, for one package at a time.
+- `--rev <REV>`: a tag, branch or commit of the Git repository.
+- `--path <PATH>`: the folder of the package in the Git repository.
 - `--no-sync`: only change `wally.toml`.
 
 ## evi remove
 
-Remove packages, by their name in `wally.toml` or by `scope/name`.
+Remove packages, by their name in `wally.toml`, by `scope/name` or by the URL of a Git
+repository.
 
 - `--dev`: from `dev-dependencies`.
 - `--server`: from `server-dependencies`.
@@ -119,11 +122,11 @@ Remove packages, by their name in `wally.toml` or by `scope/name`.
 
 Install the packages.
 
-- `--locked`: fail if `wally.lock` is missing or out of date.
+- `--locked`: fail if a lockfile is missing or out of date.
 
 ## evi lock
 
-Update `wally.lock` without installing anything.
+Update `wally.lock`, and the commits in `evi.lock`, without installing anything.
 
 - `-U`, `--upgrade`: allow newer versions of all packages.
 - `-P`, `--upgrade-package <PACKAGE>`: allow newer versions of this one.

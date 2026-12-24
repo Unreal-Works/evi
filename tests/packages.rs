@@ -7,7 +7,7 @@ use std::collections::BTreeMap;
 use std::fs;
 use std::io::{BufRead, BufReader, Write};
 use std::net::{TcpListener, TcpStream};
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::sync::Arc;
 use std::thread;
@@ -162,19 +162,7 @@ fn project(dependencies: &str) -> Project {
         fs::write(registry.join("test").join(name), manifest + "\n").unwrap();
     }
     git(&registry, &["init", "--quiet", "--initial-branch=main"]);
-    git(&registry, &["add", "."]);
-    git(
-        &registry,
-        &[
-            "-c",
-            "user.name=test",
-            "-c",
-            "user.email=test@example.com",
-            "commit",
-            "--quiet",
-            "--message=index",
-        ],
-    );
+    commit(&registry);
 
     project.write("default.project.json", PROJECT);
     project.write(
@@ -195,6 +183,53 @@ fn git(dir: &Path, args: &[&str]) {
         .status()
         .expect("git runs");
     assert!(status.success(), "git {args:?}");
+}
+
+/// Commit everything in a repository.
+fn commit(dir: &Path) {
+    git(dir, &["add", "."]);
+    git(
+        dir,
+        &[
+            "-c",
+            "user.name=test",
+            "-c",
+            "user.email=test@example.com",
+            "-c",
+            "commit.gpgsign=false",
+            "commit",
+            "--quiet",
+            "--message=test",
+        ],
+    );
+}
+
+fn head(dir: &Path) -> String {
+    let output = Command::new("git")
+        .current_dir(dir)
+        .args(["rev-parse", "HEAD"])
+        .output()
+        .expect("git runs");
+    text(&output).trim().to_string()
+}
+
+/// A repository next to the project, and its URL.
+fn repository(project: &Project, name: &str, files: &[(&str, &str)]) -> (PathBuf, String) {
+    let dir = project.root.join("owner").join(name);
+    fs::create_dir_all(&dir).unwrap();
+    git(&dir, &["init", "--quiet", "--initial-branch=main"]);
+    write_all(&dir, files);
+    commit(&dir);
+    let url = format!("file://{}", dir.display());
+    (dir, url)
+}
+
+fn write_all(dir: &Path, files: &[(&str, &str)]) {
+    for (path, contents) in files {
+        let path = dir.join(path);
+        fs::create_dir_all(path.parent().unwrap()).unwrap();
+        fs::write(path, contents).unwrap();
+    }
 }
 
 /// Answers with the archive at the address that is asked for.
@@ -292,4 +327,166 @@ fn only_missing_types_are_worth_a_warning() {
     );
     assert!(link("Newer").contains("Package.Before\nexport type After = Package.After\n"));
     assert!(link("Broken").contains("export type Fine = Package.Fine\nreturn Package\n"));
+}
+
+/// A package for Wally that is only on Git, and needs one from the registry.
+const GADGET: &[(&str, &str)] = &[
+    (
+        "wally.toml",
+        "[package]\nname = \"test/gadget\"\nversion = \"2.0.0\"\n\
+         registry = \"https://example.com/index\"\nrealm = \"shared\"\n\n\
+         [dependencies]\nShapes = \"test/shapes@1.0.0\"\n",
+    ),
+    // Without a name, and with a comment. Rojo is fine with both.
+    (
+        "default.project.json",
+        "{ /* the package */ \"tree\": { \"$path\": \"lib\" } }\n",
+    ),
+    (
+        "lib/init.luau",
+        "local Shapes = require(script.Parent.Shapes)\n\
+         export type Gadget = { at: Shapes.Point }\nreturn { origin = Shapes.origin }\n",
+    ),
+];
+
+#[test]
+fn installs_from_git_next_to_the_registry() {
+    let project = project("\n[dependencies]\nPlain = \"test/plain@1.0.0\"\n");
+    let (_, gadget) = repository(&project, "gadget", GADGET);
+    // Not made for Wally, and in a folder.
+    let (_, tools) = repository(
+        &project,
+        "My_Tools.lua",
+        &[
+            ("README.md", "tools"),
+            (
+                "packages/Timer/src/init.luau",
+                "export type Timer = { time: number }\nreturn {}\n",
+            ),
+            ("packages/Timer/src/util.luau", "return {}\n"),
+        ],
+    );
+    // What the game ignores has nothing to do with its packages.
+    project.write(".gitignore", "util.luau\nlib\n");
+    project.succeed(&["add", &gadget, "test/shapes", "--no-sync"]);
+    project.succeed(&["add", "--dev", &tools, "--path", "packages/Timer/src"]);
+
+    let manifest = project.read("wally.toml");
+    assert!(manifest.contains(&format!(
+        "[git-dependencies]\ngadget = {{ git = \"{gadget}\" }}\n"
+    )));
+    assert!(manifest.contains(&format!(
+        "[git-dev-dependencies]\ntimer = {{ git = \"{tools}\", path = \"packages/Timer/src\" }}\n"
+    )));
+    assert!(project.path("Packages/Plain.lua").exists());
+    assert!(
+        project
+            .path("DevPackages/_Index/owner_timer@0.0.0/timer/util.luau")
+            .exists()
+    );
+
+    project.write(
+        "default.project.json",
+        PROJECT.replace(
+            "    \"ServerScriptService\": {\n      \"ServerPackages\": { \"$path\": \"ServerPackages\" }\n    }",
+            "    \"ServerScriptService\": {}",
+        ),
+    );
+    project.write(
+        "src/shared/Uses.luau",
+        "--!strict\n\
+         local Gadget = require(\"@gadget\")\n\
+         local Shapes = require(\"@shapes\")\n\
+         local Timer = require(\"@timer\")\n\n\
+         local point: Shapes.Point = Gadget.origin\n\
+         local gadget: Gadget.Gadget = { at = point }\n\
+         local timer: Timer.Timer = { time = 1 }\n\n\
+         return { gadget, timer } :: { any }\n",
+    );
+    for args in [&["sync"][..], &["sync", "--locked"], &["lock", "--check"]] {
+        project.succeed(args);
+        analyzes(&project, "new");
+    }
+    project.succeed(&["build", "-o", "game.rbxlx"]);
+    let place = project.read("game.rbxlx");
+    assert!(place.contains("gadget@2.0.0") && !place.contains("timer@0.0.0"));
+
+    project.succeed(&["remove", &gadget]);
+    project.succeed(&["remove", "--dev", "timer"]);
+    assert!(!project.path("Packages/gadget.lua").exists());
+    assert!(!project.read("evi.lock").contains("[git"));
+}
+
+#[test]
+fn a_branch_stays_at_its_locked_commit() {
+    let project = project("");
+    let (dir, url) = repository(&project, "thing", &[("init.luau", "return 1\n")]);
+    git(&dir, &["tag", "v1"]);
+    let first = head(&dir);
+    project.succeed(&["add", &url, "--rev", "main"]);
+    let module = "Packages/_Index/owner_thing@0.0.0/thing/init.luau";
+    assert_eq!(project.read(module), "return 1\n");
+    assert!(
+        project
+            .read("evi.lock")
+            .contains(&format!("[git.\"{url}\"]\nmain = \"{first}\"\n"))
+    );
+
+    fs::write(dir.join("init.luau"), "return 2\n").unwrap();
+    commit(&dir);
+    project.succeed(&["sync"]);
+    assert_eq!(project.read(module), "return 1\n");
+    // As on another computer.
+    fs::remove_dir_all(project.root.join("cache")).unwrap();
+    project.succeed(&["sync", "--locked"]);
+    assert_eq!(project.read(module), "return 1\n");
+
+    // Only what is asked for gets newer.
+    project.succeed(&["lock", "-P", "test/plain"]);
+    assert!(project.read("evi.lock").contains(&first));
+    assert!(!project.run(&["lock", "-U", "--check"]).status.success());
+    project.succeed(&["lock", "-P", "owner/thing"]);
+    project.succeed(&["sync", "--locked"]);
+    assert_eq!(project.read(module), "return 2\n");
+    fs::write(dir.join("init.luau"), "return 3\n").unwrap();
+    commit(&dir);
+    project.succeed(&["lock", "-P", &url]);
+    project.succeed(&["sync", "--locked"]);
+    assert_eq!(project.read(module), "return 3\n");
+
+    let manifest = project.read("wally.toml").replace("\"main\"", "\"v1\"");
+    project.write("wally.toml", manifest);
+    let output = project.run(&["sync", "--locked"]);
+    assert!(!output.status.success());
+    assert!(text(&output).contains("evi.lock is out of date"));
+    project.succeed(&["sync"]);
+    assert_eq!(project.read(module), "return 1\n");
+}
+
+#[test]
+fn explains_why_a_repository_is_no_package() {
+    let project = project("");
+    let (_, url) = repository(
+        &project,
+        "game",
+        &[
+            (
+                "default.project.json",
+                "{ \"name\": \"game\", \"tree\": { \"$className\": \"DataModel\" } }\n",
+            ),
+            ("docs/index.md", "docs\n"),
+        ],
+    );
+    let before = project.read("wally.toml");
+    for (args, reason) in [
+        (&[][..], "whole game"),
+        (&["--path", "docs"], "it has no wally.toml"),
+        (&["--path", "src"], "there is no folder \"src\""),
+        (&["--rev", "v9"], "no tag, branch or commit \"v9\""),
+    ] {
+        let output = project.run(&[&["add", &url][..], args].concat());
+        assert!(!output.status.success());
+        assert!(text(&output).contains(reason), "{}", text(&output));
+    }
+    assert_eq!(project.read("wally.toml"), before);
 }

@@ -195,8 +195,19 @@ async fn run(cli: Cli) -> Result<()> {
             dev,
             server,
             name,
+            rev,
+            path,
             no_sync,
-        } => commands::add(&config, &packages, dev, server, name.as_deref(), no_sync),
+        } => {
+            let options = tools::wally::AddOptions {
+                section: commands::dependency_section(dev, server),
+                alias: name,
+                rev,
+                path,
+                no_sync,
+            };
+            commands::add(&config, &packages, options)
+        }
         Command::Remove {
             packages,
             dev,
@@ -214,13 +225,15 @@ async fn run(cli: Cli) -> Result<()> {
             dev,
             server,
             name,
+            rev,
+            path,
             no_sync,
             locked,
         } => {
             if packages.is_empty() {
-                if dev || server || name.is_some() || no_sync {
+                if dev || server || name.is_some() || rev.is_some() || path.is_some() || no_sync {
                     anyhow::bail!(
-                        "--dev, --server, --name, and --no-sync require package arguments"
+                        "--dev, --server, --name, --rev, --path, and --no-sync require package arguments"
                     );
                 }
                 commands::sync(&config, locked)
@@ -228,7 +241,14 @@ async fn run(cli: Cli) -> Result<()> {
                 if locked {
                     anyhow::bail!("--locked cannot be used when adding packages");
                 }
-                commands::add(&config, &packages, dev, server, name.as_deref(), no_sync)
+                let options = tools::wally::AddOptions {
+                    section: commands::dependency_section(dev, server),
+                    alias: name,
+                    rev,
+                    path,
+                    no_sync,
+                };
+                commands::add(&config, &packages, options)
             }
         }
         Command::Rbx { action } => match action {

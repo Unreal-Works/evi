@@ -1,4 +1,5 @@
-//! `evi.lock`, the committed record of what is already on Roblox.
+//! `evi.lock`, the committed record of what is already on Roblox, and of the commits
+//! that packages from Git are at.
 //!
 //! Everything is on a line of its own, so that Git can merge most changes.
 //!
@@ -22,6 +23,9 @@ pub const LOCK_FILE: &str = "evi.lock";
 const VERSION: u32 = 1;
 const HEADER: &str = "# Written by evi. Commit this file, and leave the editing to evi.\n";
 
+/// Commits by the URL of a repository, then by the tag or branch they were found at.
+pub type GitCommits = BTreeMap<String, BTreeMap<String, String>>;
+
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
 pub struct Lock {
     version: u32,
@@ -40,6 +44,9 @@ pub struct Lock {
     /// Roblox gives them another ID in each of these.
     #[serde(default)]
     images: BTreeMap<String, BTreeMap<String, BTreeMap<String, String>>>,
+    /// What the packages from Git are installed from.
+    #[serde(default)]
+    pub git: GitCommits,
 }
 
 /// Something of the game that is on Roblox, as evi last left it there.
@@ -111,6 +118,7 @@ impl Default for Lock {
             uploading: BTreeMap::new(),
             rbx: BTreeMap::new(),
             images: BTreeMap::new(),
+            git: BTreeMap::new(),
         }
     }
 }
@@ -196,6 +204,10 @@ impl Lock {
                 let lines = ids.iter().map(|(hash, id)| (hash, quote(id)));
                 section(&["images", universe, usage], lines.collect());
             }
+        }
+        for (url, revs) in &self.git {
+            let lines = revs.iter().map(|(rev, commit)| (rev, quote(commit)));
+            section(&["git", url], lines.collect());
         }
         toml
     }
@@ -395,6 +407,8 @@ mod tests {
             let fields = fields.clone();
             lock.insert_item(5, "products", name, Synced { id, fields });
         }
+        let revs = BTreeMap::from([("v1.0.0".to_string(), "abc".to_string())]);
+        lock.git.insert("https://github.com/a/b".to_string(), revs);
         let toml = lock.to_toml();
         assert_eq!(
             toml::from_str::<Lock>(&toml).expect("parse"),

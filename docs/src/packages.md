@@ -1,7 +1,8 @@
 # Packages
 
-evi installs packages from [Wally](https://wally.run/). They are listed in
-`wally.toml`, which this makes:
+evi installs packages from [Wally](https://wally.run/) and from
+[Git repositories](#from-a-git-repository). They are listed in `wally.toml`, which this
+makes:
 
 ```sh
 evi tool wally init
@@ -19,6 +20,37 @@ A package goes into `wally.toml` under its own name. `--name` picks another:
 ```sh
 evi add evaera/promise --name Promise
 ```
+
+## From a Git repository
+
+A package doesn't have to be on Wally:
+
+```sh
+evi add https://github.com/owner/thing                          # the default branch
+evi add https://github.com/owner/thing --rev v1.2.0             # a tag, branch or commit
+evi add https://github.com/owner/tools --path packages/signal   # one folder of it
+evi remove https://github.com/owner/thing                       # or remove thing
+```
+
+They have their own sections in `wally.toml`: `git-dependencies`, `git-dev-dependencies`
+and `git-server-dependencies`.
+
+```toml
+[git-dependencies]
+thing = { git = "https://github.com/owner/thing", rev = "v1.2.0" }
+signal = { git = "https://github.com/owner/tools", path = "packages/signal" }
+```
+
+- With a `wally.toml` in the repository, evi also installs the Wally packages it needs.
+  Without one, it needs a `default.project.json` or an `init.luau`, and has to work on its
+  own.
+- When another package needs a version of the same package from Wally, it gets the one from
+  Git if that version fits.
+- Submodules are left out, and nothing is built. A package written in TypeScript doesn't
+  work.
+- A package that needs others from Git itself doesn't work yet.
+- For a private repository, evi uses your Git credential helper, or your SSH agent for a
+  URL such as `git@github.com:owner/thing.git`.
 
 ## Install them
 
@@ -58,17 +90,19 @@ package. The package itself still works then.
 A generic type can have a default, such as `Item<T = Options>`. If `Options` isn't
 exported, the default is lost and `Item` always needs its type in the `<>`.
 
-`evi tool wally install` is plain Wally and leaves the types out.
+`evi tool wally install` is plain Wally. It leaves the types out, and removes the packages
+from Git.
 
 ## Update them
 
-`wally.lock` holds the exact versions. Commit it.
+`wally.lock` holds the exact versions, and [`evi.lock`](rbx.md#evilock) the commits of
+packages from Git. Commit both. A branch stays at its commit until you update it.
 
 ```sh
 evi lock -U                  # newest allowed version of everything
-evi lock -P evaera/promise   # of one package
+evi lock -P evaera/promise   # of one package, or the URL of a repository
 evi sync                     # install what changed
 ```
 
-`evi sync --locked` fails when `wally.lock` doesn't match `wally.toml`, which is what
-you want in [CI](ci.md). `evi lock --check` only checks and installs nothing.
+`evi sync --locked` fails when a lockfile doesn't match `wally.toml`, which is what you
+want in [CI](ci.md). `evi lock --check` only checks and installs nothing.

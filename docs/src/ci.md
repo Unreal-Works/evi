@@ -31,8 +31,8 @@ mise-action installs evi and Rustudio from the `mise.toml` in [Install evi](inst
 
 Every command here exits with 0 when all is well and with something else when it isn't.
 
-- **`evi sync --locked`** fails if `wally.lock` is out of date. Leave this step out if
-  you have no packages.
+- **`evi sync --locked`** fails if a lockfile is out of date. Leave this step out if you
+  have no packages.
 - **`evi check`** never changes your files without `--fix`.
 - **`evi rbx check`**, if you add it, fails when an asset or a product isn't on Roblox yet.
   It needs [no key](rbx.md#in-ci).

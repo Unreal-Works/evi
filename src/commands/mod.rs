@@ -781,7 +781,7 @@ fn run_analyze(
     )
 }
 
-fn dependency_section(dev: bool, server: bool) -> tools::wally::DependencySection {
+pub fn dependency_section(dev: bool, server: bool) -> tools::wally::DependencySection {
     if dev {
         tools::wally::DependencySection::Dev
     } else if server {
@@ -794,20 +794,12 @@ fn dependency_section(dev: bool, server: bool) -> tools::wally::DependencySectio
 pub fn add(
     config: &EviConfig,
     packages: &[String],
-    dev: bool,
-    server: bool,
-    alias_override: Option<&str>,
-    no_sync: bool,
+    options: tools::wally::AddOptions,
 ) -> Result<()> {
     if !config.tools.wally.enabled {
         bail!("tool 'wally' is disabled in evi.toml");
     }
-    tools::wally::add(
-        packages,
-        dependency_section(dev, server),
-        alias_override,
-        no_sync,
-    )
+    tools::wally::add(packages, options)
 }
 
 pub fn remove(
@@ -824,7 +816,9 @@ pub fn remove(
 }
 
 pub fn sync(config: &EviConfig, locked: bool) -> Result<()> {
+    // Another Wally doesn't know packages from Git.
     if !locked
+        && !tools::wally::has_git_dependencies()?
         && tools::run_override_if_configured(
             ToolKind::Wally,
             &config.tools.wally,
