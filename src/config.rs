@@ -913,126 +913,14 @@ impl EviConfig {
 
         let raw = fs::read_to_string(&path)
             .with_context(|| format!("failed to read config file {}", path.display()))?;
-        if let Some(message) = moved_assets(&raw) {
-            bail!("{} is from an older evi. {message}", path.display());
-        }
         let parsed: Self = toml::from_str(&raw)
             .with_context(|| format!("failed to parse config file {}", path.display()))?;
         // These go to the tools as they are, so only the tools know what is valid.
         crate::tools::stylua::parse_settings(&parsed.fmt)
             .and_then(|_| crate::tools::selene::parse_settings(&parsed.lint))
             .with_context(|| format!("failed to parse config file {}", path.display()))?;
-        for (setting, instead) in removed_settings(&raw) {
-            tracing::warn!(
-                "{setting} in {} does nothing anymore, {instead}",
-                path.display()
-            );
-        }
         Ok((parsed, Some(path)))
     }
-}
-
-/// Settings from older versions that the file still has, and what to do about
-/// each. Without this, evi would ignore them silently.
-fn removed_settings(raw: &str) -> Vec<(&'static str, &'static str)> {
-    let project = toml::from_str::<toml::Table>(raw)
-        .ok()
-        .and_then(|config| config.get("project")?.as_table().cloned())
-        .unwrap_or_default();
-    [
-        (
-            "place_id",
-            "project.place_id",
-            "set studio.auto_open to the ID instead",
-        ),
-        (
-            "universe_id",
-            "project.universe_id",
-            "set rbx.universe instead",
-        ),
-    ]
-    .into_iter()
-    .filter(|(key, ..)| project.contains_key(*key))
-    .map(|(_, setting, instead)| (setting, instead))
-    .collect()
-}
-
-/// What to write instead of the [assets] section of older versions. Without this,
-/// evi would ignore it, and the game would lose its assets.
-fn moved_assets(raw: &str) -> Option<String> {
-    let config: toml::Table = toml::from_str(raw).ok()?;
-    let mut assets = config.get("assets")?.as_table()?.clone();
-    let rbx = config.get("rbx").and_then(toml::Value::as_table);
-    if rbx.is_some_and(|rbx| rbx.contains_key("assets")) {
-        return Some(
-            "[assets] is now [rbx.assets], which is there too, so remove [assets].".into(),
-        );
-    }
-
-    let mut old_modules = Vec::new();
-    let mut take_output = |table: &mut toml::Table| {
-        if let Some(toml::Value::String(output)) = table.remove("output") {
-            old_modules.push(output);
-        }
-    };
-    match assets.get_mut("inputs") {
-        Some(toml::Value::Table(inputs)) if !inputs.is_empty() => {
-            let inputs = inputs.iter_mut().map(|(_, input)| input);
-            inputs
-                .filter_map(toml::Value::as_table_mut)
-                .for_each(take_output);
-            // It wasn't used next to these.
-            assets.remove("output");
-        }
-        _ => take_output(&mut assets),
-    }
-    if old_modules.is_empty() {
-        old_modules.push("src/shared/assets.luau".to_string());
-    }
-
-    // What has to go under [rbx] itself.
-    let mut settings = toml::Table::new();
-    let output = rbx.and_then(|rbx| rbx.get("output")?.as_str());
-    let module = match output {
-        Some(output) => output.to_string(),
-        None => match old_modules[0].rsplit_once('/') {
-            Some((folder, _)) => format!("{folder}/roblox.luau"),
-            None => "roblox.luau".to_string(),
-        },
-    };
-    if output.is_none() && module != DEFAULT_MODULE {
-        settings.insert("output".to_string(), module.clone().into());
-    }
-    if let Some(typescript) = assets.remove("typescript") {
-        settings.insert("typescript".to_string(), typescript);
-    }
-
-    let mut lines = String::new();
-    if !settings.is_empty() {
-        lines += &format!("[rbx]\n{settings}\n");
-    }
-    let assets = toml::Table::from_iter([("assets".to_string(), assets.into())]);
-    lines += &toml::Table::from_iter([("rbx".to_string(), assets.into())]).to_string();
-    let lines: String = lines
-        .lines()
-        .map(|line| match line {
-            "" => "\n".to_string(),
-            line => format!("  {line}\n"),
-        })
-        .collect();
-    let merge = match rbx {
-        Some(_) if !settings.is_empty() => {
-            " with this, where the lines under [rbx] go into the one you have"
-        }
-        _ => " with this",
-    };
-    Some(format!(
-        "[assets] is now [rbx.assets], and assets are in the same module as everything else on \
-         Roblox. Replace [assets]{merge}:\n\n{lines}\nIn your code, use `.assets` of {module} \
-         instead of {}, and delete the old file. evi.lock stays as it is, so nothing is uploaded \
-         again.",
-        old_modules.join(" and "),
-    ))
 }
 
 pub fn render_default_toml(rojo_project: &str) -> String {
@@ -1070,19 +958,6 @@ mod tests {
             let error = parse(wrong).expect_err(wrong).to_string();
             assert!(error.contains("the ID of a place on Roblox"), "{error}");
         }
-    }
-
-    #[test]
-    fn removed_settings_are_not_ignored_silently() {
-        let settings = |raw| -> Vec<_> {
-            let found = removed_settings(raw).into_iter();
-            found.map(|(setting, _)| setting).collect()
-        };
-        assert_eq!(
-            settings("[project]\nplace_id = 1\nuniverse_id = 2"),
-            ["project.place_id", "project.universe_id"]
-        );
-        assert!(settings("[rbx]\nuniverse = 2\n[project]\nplace_file = \"a.rbxl\"").is_empty());
     }
 
     #[test]
@@ -1156,56 +1031,6 @@ mod tests {
         assert_eq!(inputs[0].1.path, "icons");
         let creator = parsed.rbx.creator.expect("creator");
         assert_eq!(creator.to_string(), "group:7");
-    }
-
-    /// The message has to be right for whoever pastes it.
-    #[test]
-    fn old_assets_come_with_their_replacement() {
-        let moved = |raw: &str| {
-            let message = moved_assets(raw).expect("a message");
-            let lines: Vec<_> = message
-                .lines()
-                .filter_map(|line| line.strip_prefix("  "))
-                .collect();
-            let config: EviConfig = toml::from_str(&lines.join("\n")).expect("valid lines");
-            assert!(moved_assets(&lines.join("\n")).is_none());
-            (message, config.rbx)
-        };
-
-        let (message, rbx) = moved("[assets]\n");
-        assert_eq!(rbx.module(), Some(Path::new(DEFAULT_MODULE)));
-        assert!(rbx.output.is_none(), "{message}");
-        assert!(message.contains("instead of src/shared/assets.luau"));
-
-        let (message, rbx) = moved(
-            "[assets]\npath = \"art\"\noutput = \"src/gen/assets.luau\"\nextensions = true\n\
-             typescript = true\nexisting = { \"a.png\" = 1 }\n\n[rbx]\nuniverse = 5\n",
-        );
-        assert_eq!(
-            rbx.output.as_deref(),
-            Some(Path::new("src/gen/roblox.luau"))
-        );
-        assert!(rbx.typescript);
-        assert!(message.contains("go into the one you have"), "{message}");
-        let assets = rbx.assets.expect("assets");
-        assert_eq!(assets.path, "art");
-        assert!(assets.extensions);
-        assert_eq!(assets.existing["a.png"], 1);
-
-        let (message, rbx) = moved(
-            "[rbx]\noutput = \"src/shop.luau\"\n[assets.inputs.ui]\npath = \"ui\"\n\
-             output = \"src/ui.luau\"\n[assets.inputs.sfx]\npath = \"sfx\"\n\
-             output = \"src/sfx.luau\"\nbleed = false\n",
-        );
-        assert!(rbx.output.is_none(), "it is there already: {message}");
-        assert!(
-            message.contains("src/shop.luau instead of src/sfx.luau and src/ui.luau"),
-            "{message}"
-        );
-        assert_eq!(rbx.assets.expect("assets").inputs["sfx"].bleed, Some(false));
-
-        assert!(moved_assets("[assets]\n[rbx.assets]\n").is_some());
-        assert!(moved_assets("[rbx.assets]\npath = \"art\"\n").is_none());
     }
 
     #[test]
@@ -1292,7 +1117,6 @@ fflags = { LuauFlagA = true, LuauFlagB = 42, LuauFlagC = "custom" }
         assert_eq!(settings.fflags["LuauFlagC"].as_flag_string(), "custom");
     }
 
-    /// `solver` was in there once. Leaving it out silently would change results.
     #[test]
     fn tools_reject_settings_of_their_commands() {
         for (tool, setting) in [

@@ -190,36 +190,6 @@ fn more_folders_have_a_table_each() {
     }
 }
 
-/// Ignoring the section would quietly take every asset out of the game.
-#[test]
-fn an_old_assets_section_says_what_to_write() {
-    let project = Project::new();
-    project.write("assets/coin.png", PNG);
-    lock_for(&project, "assets/coin.png", 12345);
-    let lock = project.read("evi.lock");
-    project.write(
-        "evi.toml",
-        "[assets]\npath = \"assets\"\nextensions = true\n\n\
-         [rbx]\ncreator = { type = \"group\", id = 7 }\n",
-    );
-    let output = project.run(&["build"]);
-    assert!(!output.status.success());
-    let message = text(&output);
-    assert!(
-        message.contains("  [rbx.assets]\n  extensions = true\n  path = \"assets\"\n"),
-        "{message}"
-    );
-
-    project.write(
-        "evi.toml",
-        "[rbx]\ncreator = { type = \"group\", id = 7 }\n\n\
-         [rbx.assets]\nextensions = true\npath = \"assets\"\n",
-    );
-    project.succeed(&["build"]);
-    project.succeed(&["rbx", "check"]);
-    assert_eq!(project.read("evi.lock"), lock);
-}
-
 #[test]
 fn dev_follows_the_assets_folder() {
     let project = Project::new();
