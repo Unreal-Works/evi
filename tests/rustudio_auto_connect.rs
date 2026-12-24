@@ -177,7 +177,7 @@ impl DevSession {
                 "[project]\nbuild_output = \"build/game.rbxl\"\n\n\
                  [studio]\nauto_open = {auto_open}\nauto_connect = {auto_connect}\n\
                  bin = {:?}\nargs = [{rustudio_args}]\n\n\
-                 [assets]\npath = \"assets\"\noutput = \"src/assets.luau\"\n\n\
+                 [rbx]\noutput = \"src/roblox.luau\"\nassets.path = \"assets\"\n\n\
                  [bridge]\nlisten_port = {}\n",
                 rustudio.display().to_string(),
                 free_port(),
@@ -351,15 +351,15 @@ fn launched_rustudio_auto_connects_and_syncs_both_ways() {
     // An image dropped into assets/ is ready to use in the open place, with no
     // key and no upload.
     fs::write(session.project().join("assets").join("icon.png"), RED_PIXEL).expect("new asset");
-    let assets = wait_until(SYNC_TIMEOUT, || {
-        let source = session.module_source("assets")?;
+    let module = wait_until(SYNC_TIMEOUT, || {
+        let source = session.module_source("roblox")?;
         let source = source.as_str()?;
         source.contains("icon").then(|| source.to_string())
     })
     .expect("an image added to assets/ never reached the open place");
-    let (_, file) = assets
+    let (_, file) = module
         .split_once("rbxasset://")
-        .unwrap_or_else(|| panic!("no local path in the assets module: {assets}"));
+        .unwrap_or_else(|| panic!("no local path in the module: {module}"));
     let file = file.split('"').next().unwrap_or_default();
     assert!(
         session.root.join("content").join(file).is_file(),

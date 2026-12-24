@@ -51,7 +51,7 @@ Describe what players can buy and earn in `evi.toml`:
 [rbx]
 universe = 1234567890                      # the game, from its address in the Creator Hub
 creator = { type = "group", id = 1234567 }
-output = "src/shared/shop.luau"            # their IDs, for your code
+output = "src/shared/roblox.luau"          # their IDs, for your code
 
 [rbx.products.shard_pouch]                 # bought again and again
 name = "Shard Pouch"
@@ -70,15 +70,17 @@ icon = "icons/win.png"                     # a new badge needs one
 is_enabled = true
 ```
 
-evi writes their IDs to the `output` module. Like `assets.luau`, Git should ignore it:
+evi writes their IDs to the `output` module, which Git should ignore. It is the one that
+has your [assets](assets.md) too:
 
 ```luau
-local Shop = require(ReplicatedStorage.Shared.shop)
+local Roblox = require(ReplicatedStorage.Shared.roblox)
 
-MarketplaceService:PromptProductPurchase(player, Shop.products.shard_pouch.Id)
+MarketplaceService:PromptProductPurchase(player, Roblox.products.shard_pouch.Id)
 ```
 
-The ID is 0 until the first sync.
+The ID is 0 until the first sync. Players can read everything in the module when it is in
+a folder that they get, such as one in `ReplicatedStorage`.
 
 The first sync finds what the game already has by its name. After that the key in
 `evi.toml`, such as `shard_pouch`, counts, so you can rename anything. If Roblox has two
@@ -166,7 +168,9 @@ evi rbx publish --env dev
 ```
 
 It gets its own IDs. The Luau module knows all of them and picks the right ones by
-`game.GameId`, so both games run the same build.
+`game.GameId`, so both games run the same build. Assets are the same in every copy, so
+`assets` and `output` can't be different there. If the copy has another `creator`,
+`evi rbx publish --env dev` uses the IDs that the assets have for that one.
 
 ## In CI
 

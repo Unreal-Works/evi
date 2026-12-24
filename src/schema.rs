@@ -5,7 +5,7 @@ use schemars::generate::SchemaSettings;
 use schemars::{Schema, SchemaGenerator, json_schema};
 use serde_json::{Map, Value, json};
 
-use crate::config::EviConfig;
+use crate::config::{EviConfig, SAME_EVERYWHERE};
 
 /// Where the docs publish it.
 pub const URL: &str = "https://unreal-works.github.io/evi/evi.schema.json";
@@ -65,11 +65,14 @@ pub fn render() -> String {
 fn describe_environments(schema: &mut Value) {
     let definitions = schema["definitions"].as_object_mut().expect("definitions");
     let mut changes = Map::new();
-    let mut environment = without_required(&definitions["RbxConfig"], definitions, &mut changes);
+    let mut rbx = definitions["RbxConfig"].clone();
+    let properties = rbx["properties"].as_object_mut().expect("properties");
+    for setting in SAME_EVERYWHERE.into_iter().chain(["environments"]) {
+        properties.remove(setting);
+    }
+    let mut environment = without_required(&rbx, definitions, &mut changes);
     environment["description"] = json!("A copy of the game, and what is different there.");
     environment["required"] = json!(["universe"]);
-    let properties = environment["properties"].as_object_mut();
-    properties.expect("properties").remove("environments");
 
     changes.insert("Environment".to_string(), environment);
     definitions.append(&mut changes);

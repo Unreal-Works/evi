@@ -19,7 +19,6 @@ use std::sync::Arc;
 
 use anyhow::{Context, Result, anyhow, bail};
 
-use crate::assets;
 use crate::assets::upload::{self, Status, Upload};
 use crate::config::{Creator, CreatorType, EviConfig};
 use crate::lock::{Field, Fields, LOCK_FILE, Lock, Synced};
@@ -164,8 +163,8 @@ pub async fn sync(
         lock.save(Path::new(LOCK_FILE))?;
     }
     if status.uploads.is_empty() && plan.steps.is_empty() {
-        // evi.lock may have brought IDs that the modules don't have yet.
-        refresh(project)?;
+        // evi.lock may have brought IDs that the module doesn't have yet.
+        module::refresh(project)?;
         up_to_date(count);
         return Ok(());
     }
@@ -196,7 +195,7 @@ pub async fn sync(
 
     let result = apply(&client, config, universe, status.uploads, steps, unpaid).await;
     // Whatever worked is ready to use in either case.
-    refresh(project)?;
+    module::refresh(project)?;
     result
 }
 
@@ -206,11 +205,6 @@ fn for_environment(config: &EviConfig, environment: Option<&str>) -> Result<EviC
         rbx: config.rbx.environment(environment)?,
         ..config.clone()
     })
-}
-
-fn refresh(config: &EviConfig) -> Result<()> {
-    assets::refresh(config)?;
-    module::refresh(config)
 }
 
 /// Look up what the game has of everything that evi.toml mentions.
@@ -317,7 +311,7 @@ fn explain(failure: Failure, config: &EviConfig) -> anyhow::Error {
     match failure {
         Failure::Key(_) => anyhow!(
             "{failure}\n  1. {}",
-            key::how_to_get(&key::scopes(&config.rbx, config.assets.is_some()))
+            key::how_to_get(&key::scopes(&config.rbx, config.rbx.assets.is_some()))
         ),
         failure => failure.into(),
     }

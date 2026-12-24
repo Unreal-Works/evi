@@ -10,8 +10,7 @@ use rbx_dom_weak::types::{ContentType, Variant};
 
 use super::api::{Client, Failure};
 use super::items::{Icons, wanted};
-use super::{UNIVERSE_HINT, ask, explain, for_environment, items, key, module, refresh, size};
-use crate::assets;
+use super::{UNIVERSE_HINT, ask, explain, for_environment, items, key, module, size};
 use crate::commands;
 use crate::config::{EviConfig, RbxConfig};
 use crate::lock::{LOCK_FILE, Lock};
@@ -48,7 +47,7 @@ pub async fn publish(
     let targets = targets(config, keys)?;
     let lock = Lock::load(Path::new(LOCK_FILE))?;
     let Some(key) = key::find()? else {
-        let scopes = key::scopes(&config.rbx, config.assets.is_some());
+        let scopes = key::scopes(&config.rbx, config.rbx.assets.is_some());
         bail!(
             "This needs an API key for Roblox.\n  1. {}",
             key::how_to_get(&scopes)
@@ -189,9 +188,8 @@ fn build(
     targets: &[Target],
     folder: &Path,
 ) -> Result<Vec<(Vec<u8>, bool)>> {
-    module::refresh(project)?;
     let mut files = Vec::new();
-    let result = assets::with_uploaded_values(config, || {
+    module::with_uploaded_values(project, config, || {
         for (index, target) in targets.iter().enumerate() {
             files.push(match &target.source {
                 Source::File(file) => file.clone(),
@@ -203,10 +201,7 @@ fn build(
             });
         }
         Ok(())
-    });
-    // The copy of the game may belong to someone else, who has other assets.
-    refresh(project)?;
-    result?;
+    })?;
 
     let mut built = Vec::new();
     for (file, target) in files.iter().zip(targets) {

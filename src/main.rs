@@ -19,6 +19,7 @@ mod testing;
 mod tools;
 
 use std::io::{self, IsTerminal, Write};
+use std::path::Path;
 use std::process::ExitCode;
 
 use anyhow::Result;
@@ -68,7 +69,7 @@ async fn run(cli: Cli) -> Result<()> {
         tracing::debug!(path = %path.display(), "loaded configuration");
     }
 
-    prepare_modules(&cli.command, &config)?;
+    prepare_module(&cli.command, &config, loaded_from.as_deref())?;
 
     match cli.command {
         Command::Init { force, minimal } => commands::init(force, minimal),
@@ -85,7 +86,14 @@ async fn run(cli: Cli) -> Result<()> {
             } else {
                 None
             };
-            commands::dev(&config, port, no_syncback, open_override).await
+            commands::dev(
+                &config,
+                loaded_from.as_deref(),
+                port,
+                no_syncback,
+                open_override,
+            )
+            .await
         }
         Command::Build {
             project,
@@ -98,7 +106,7 @@ async fn run(cli: Cli) -> Result<()> {
                 commands::build(&config, project, output, &args)
             } else {
                 rbx::module::warn_about_missing_ids(&config)?;
-                assets::with_uploaded_values(&config, || {
+                rbx::module::with_uploaded_values(&config, &config, || {
                     commands::build_for_players(&config, project, output, &args)
                 })
             }
@@ -249,37 +257,24 @@ async fn run(cli: Cli) -> Result<()> {
     }
 }
 
-/// Bring the generated modules up to date before a command that reads the game's
-/// source, so they never have to be made by hand or kept in Git.
-fn prepare_modules(command: &Command, config: &EviConfig) -> Result<()> {
-    if matches!(
-        command,
-        Command::Dev { .. }
-            | Command::Run { .. }
-            | Command::Test { .. }
-            | Command::Build { .. }
-            | Command::Check { .. }
-            | Command::Analyze { .. }
-            | Command::Sync { .. }
-    ) {
-        rbx::module::refresh(config)?;
-    }
+/// Bring the generated module up to date before a command that reads the game's
+/// source, so it never has to be made by hand or kept in Git.
+fn prepare_module(command: &Command, config: &EviConfig, path: Option<&Path>) -> Result<()> {
     match command {
-        // These start the game, which then loads the files.
-        Command::Dev { .. } | Command::Run { .. } | Command::Test { .. } => assets::install(config),
+        // These start the game, which then loads the assets.
+        Command::Dev { .. } | Command::Run { .. } | Command::Test { .. } => {
+            rbx::module::install(config)
+        }
         Command::Build { local: true, .. }
         | Command::Check { .. }
         | Command::Analyze { .. }
-        | Command::Sync { .. } => assets::refresh(config),
+        | Command::Sync { .. } => rbx::module::refresh(config),
         Command::Lsp { .. } => {
             // The editor should start even when two assets have the same name.
-            if let Err(err) = assets::refresh(config) {
-                tracing::error!("assets: {err:#}");
-            }
             if let Err(err) = rbx::module::refresh(config) {
                 tracing::error!("[rbx]: {err:#}");
             }
-            assets::watch(config, false);
+            assets::watch(config, path, false);
             Ok(())
         }
         _ => Ok(()),

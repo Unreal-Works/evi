@@ -78,7 +78,7 @@
       "additionalProperties": false,
       "properties": {
         "bleed": {
-          "description": "Overrides `bleed` of [assets].",
+          "description": "Overrides `bleed` of [rbx.assets].",
           "type": "boolean"
         },
         "existing": {
@@ -90,18 +90,13 @@
           "description": "Assets that are already on Roblox and have no file here.",
           "type": "object"
         },
-        "output": {
-          "description": "The Luau module that names them. evi writes it, Git should ignore it.",
-          "type": "string"
-        },
         "path": {
           "description": "Folder with the asset files, or a glob such as `assets/**/*.png`.",
           "type": "string"
         }
       },
       "required": [
-        "path",
-        "output"
+        "path"
       ],
       "type": "object"
     },
@@ -151,13 +146,8 @@
           "additionalProperties": {
             "$ref": "#/definitions/AssetInput"
           },
-          "description": "More than one folder, each with a module of its own. When this is set, `path`, `output` and `existing` above are not used.",
+          "description": "More than one folder, each in a table with a name of your own: `assets.icons`. When this is set, `path` and `existing` above are not used.",
           "type": "object"
-        },
-        "output": {
-          "default": "src/shared/assets.luau",
-          "description": "The Luau module that names them. evi writes it, Git should ignore it.",
-          "type": "string"
         },
         "path": {
           "default": "assets",
@@ -172,11 +162,6 @@
           ],
           "default": "nested",
           "description": "How folders look in the module."
-        },
-        "typescript": {
-          "default": false,
-          "description": "Also write a `.d.ts` file next to the module.",
-          "type": "boolean"
         }
       },
       "type": "object"
@@ -556,10 +541,6 @@
         },
         "name_prefix": {
           "description": "Goes in front of the name of the game and its places. Meant for copies.",
-          "type": "string"
-        },
-        "output": {
-          "description": "The Luau module with the IDs of everything below.",
           "type": "string"
         },
         "passes": {
@@ -991,6 +972,14 @@
       "additionalProperties": false,
       "description": "The game's side on Roblox.",
       "properties": {
+        "assets": {
+          "allOf": [
+            {
+              "$ref": "#/definitions/AssetsConfig"
+            }
+          ],
+          "description": "Files that evi makes available to the game, with or without a `universe`. Off without the section."
+        },
         "badge_payment_source": {
           "allOf": [
             {
@@ -1034,7 +1023,7 @@
           "type": "string"
         },
         "output": {
-          "description": "The Luau module with the IDs of everything below.",
+          "description": "The Luau module that names everything below. evi writes it, Git should ignore it. With [rbx.assets], this is `src/shared/roblox.luau` by default.",
           "type": "string"
         },
         "passes": {
@@ -1065,6 +1054,10 @@
             }
           ],
           "description": "Pictures of the game."
+        },
+        "typescript": {
+          "description": "Also write a `.d.ts` file next to the module.",
+          "type": "boolean"
         },
         "universe": {
           "description": "The game, also called an experience.",
@@ -1336,14 +1329,6 @@
         }
       ],
       "description": "Settings for types, in `evi analyze` and the editor."
-    },
-    "assets": {
-      "allOf": [
-        {
-          "$ref": "#/definitions/AssetsConfig"
-        }
-      ],
-      "description": "Files that evi makes available to the game. Off without the section."
     },
     "bridge": {
       "allOf": [
@@ -2135,7 +2120,7 @@
           "$ref": "#/definitions/RbxConfig"
         }
       ],
-      "description": "The game on Roblox, for `evi rbx`."
+      "description": "What the game has on Roblox, and the module that names it."
     },
     "rustudio": {
       "allOf": [

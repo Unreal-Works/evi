@@ -9,7 +9,7 @@ use toml_edit::{Array, DocumentMut, InlineTable, Item as TomlItem, Table, value}
 
 use super::api::Client;
 use super::items::{Icons, Item, Kind, wanted};
-use super::{UNIVERSE_HINT, count, explain, key, refresh};
+use super::{UNIVERSE_HINT, count, explain, key, module};
 use crate::config::{Creator, EviConfig, GameConfig, PassConfig, ProductConfig, RbxConfig};
 use crate::lock::{Field, Fields, LOCK_FILE, Lock, Synced};
 use crate::testing::style::Style;
@@ -140,7 +140,7 @@ pub async fn import(config: &EviConfig, path: &Path, universe: Option<u64>) -> R
         toml::from_str(&raw).context("evi can't describe what this game has on Roblox")?;
     fs::write(path, raw).with_context(|| format!("failed to write {}", path.display()))?;
     lock.save(Path::new(LOCK_FILE))?;
-    refresh(&config)?;
+    module::refresh(&config)?;
 
     let style = Style::stdout();
     if added.is_empty() {
@@ -243,7 +243,34 @@ fn rbx_section(document: &mut DocumentMut) -> &mut TomlItem {
     if !document.contains_key("rbx") {
         append(document, "rbx", Table::new());
     }
-    &mut document["rbx"]
+    let section = &mut document["rbx"];
+    if let Some(rbx) = section.as_table_mut().filter(|rbx| rbx.is_implicit()) {
+        add_header(rbx);
+    }
+    section
+}
+
+/// Give [rbx] a header when there is only something like [rbx.assets]. It goes on
+/// top of that, below what the file starts with.
+fn add_header(rbx: &mut Table) {
+    rbx.set_implicit(false);
+    let tables = rbx.iter_mut().filter_map(|(_, item)| item.as_table_mut());
+    let Some(first) = tables
+        .filter(|table| !table.is_implicit())
+        .min_by_key(|table| table.position())
+    else {
+        return;
+    };
+    let above = first.decor().prefix().and_then(|prefix| prefix.as_str());
+    let above = above.unwrap_or_default().to_string();
+    // A comment right above the first section is about that one.
+    let end = match above.rfind("\n\n") {
+        Some(blank) => blank + 2,
+        None => usize::from(above.starts_with('\n')),
+    };
+    let (others, own) = above.split_at(end);
+    first.decor_mut().set_prefix(format!("\n{own}"));
+    rbx.decor_mut().set_prefix(others);
 }
 
 fn set_creator(document: &mut DocumentMut, creator: Creator) {
@@ -283,6 +310,28 @@ fn key_for(name: &str, taken: &mut HashSet<String>) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_section_goes_below_the_start_of_the_file() {
+        let changed = |raw: &str| {
+            let mut document: DocumentMut = raw.parse().expect("toml");
+            rbx_section(&mut document)["universe"] = value(5);
+            document.to_string()
+        };
+        assert_eq!(
+            changed("#:schema url\n\n[rbx.assets]\npath = \"art\"\n"),
+            "#:schema url\n\n[rbx]\nuniverse = 5\n\n[rbx.assets]\npath = \"art\"\n"
+        );
+        assert_eq!(
+            changed("[fmt]\n\n# Drawn by me\n[rbx.assets]\n"),
+            "[fmt]\n\n[rbx]\nuniverse = 5\n\n# Drawn by me\n[rbx.assets]\n"
+        );
+        assert_eq!(
+            changed("[rbx]\n# Mine\n[rbx.assets]\n"),
+            "[rbx]\nuniverse = 5\n# Mine\n[rbx.assets]\n"
+        );
+        assert_eq!(changed("[fmt]\n"), "[fmt]\n\n[rbx]\nuniverse = 5\n");
+    }
 
     #[test]
     fn keys_are_short_and_different() {
