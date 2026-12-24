@@ -184,15 +184,13 @@
     "AutoOpen": {
       "anyOf": [
         {
+          "description": "The place on this computer, or nothing.",
           "type": "boolean"
         },
         {
           "format": "uint64",
           "minimum": 1,
           "type": "integer"
-        },
-        {
-          "$ref": "#/definitions/LocalPlace"
         }
       ],
       "description": "What `evi dev` opens in Studio."
@@ -704,12 +702,6 @@
       ],
       "type": "string"
     },
-    "LocalPlace": {
-      "enum": [
-        "local"
-      ],
-      "type": "string"
-    },
     "LuauSolver": {
       "enum": [
         "new",
@@ -968,12 +960,6 @@
           "description": "What `evi dev` opens instead of `build_output`.",
           "type": "string"
         },
-        "place_id": {
-          "description": "The place on Roblox that `evi dev` opens when `studio.auto_open` is true.",
-          "format": "uint64",
-          "minimum": 0,
-          "type": "integer"
-        },
         "rojo_project": {
           "default": "default.project.json",
           "description": "The Rojo project file, which says what goes where in the game.",
@@ -993,12 +979,6 @@
             "type": "string"
           },
           "type": "array"
-        },
-        "universe_id": {
-          "description": "The game that the place on Roblox is in, if it isn't `rbx.universe`.",
-          "format": "uint64",
-          "minimum": 0,
-          "type": "integer"
         }
       },
       "type": "object"
@@ -1133,7 +1113,7 @@
             }
           ],
           "default": false,
-          "description": "Open Studio with `evi dev`: a place on Roblox by its ID, or `\"local\"` for the place on this computer. With true, it is the one from `[project]`."
+          "description": "Open Studio with `evi dev`: true for the place on this computer, or the ID of a place on Roblox, which has to be in the game of `rbx.universe`."
         },
         "bin": {
           "description": "The program to open instead of the installed Studio.",

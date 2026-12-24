@@ -40,12 +40,6 @@ src_dirs = ["src"]
 
 # What evi dev opens instead of build_output
 # place_file = "build/game.rbxl"
-
-# Or a place on Roblox, for auto_open = true
-# place_id = 1234567890
-
-# The game that the place on Roblox is in, if it isn't rbx.universe
-# universe_id = 9876543210
 ```
 
 ## Build
@@ -87,8 +81,8 @@ Vide = "modules/Vide"
 
 ```toml
 [studio]
-# Open Studio with evi dev: a place on Roblox by its ID, such as 1234567890, or
-# "local" for the one on this computer. With true, it is the one from [project]
+# Open Studio with evi dev: true for the place on this computer, or the ID of a
+# place on Roblox, which has to be in the game of rbx.universe
 auto_open = false
 
 # Connect the Studio that evi dev opens

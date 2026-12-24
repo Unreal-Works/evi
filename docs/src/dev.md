@@ -12,10 +12,10 @@ once.
 
 ```toml
 [studio]
-auto_open = "local"
+auto_open = true
 ```
 
-`"local"` is `project.place_file`, or `project.build_output` when that isn't set. evi
+evi opens `project.place_file`, or `project.build_output` when that isn't set, and
 builds the place first if the file doesn't exist. When you restart `evi dev`, a
 Studio that it opened before connects again by itself.
 
@@ -31,16 +31,13 @@ auto_open = 1234567890
 universe = 9876543210
 ```
 
-`rbx.universe` is the game that the place is in, unless `project.universe_id` is set.
+`rbx.universe` is the game that the place is in.
 
 evi can't connect such a place by itself, so press **Connect** in the plugin. The
 first time, it shows what is different and asks before it changes anything. With
 **Auto Reconnect** on in the plugin's settings, it connects by itself when you open
 the same place again. Restarting `evi dev` opens another Studio, unless you use
 `--no-open`.
-
-`auto_open = true` opens `project.place_file`, or the place of `project.place_id`, or
-`project.build_output`, whichever is set first.
 
 ## Connect by hand
 

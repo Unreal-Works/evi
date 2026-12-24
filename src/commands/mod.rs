@@ -204,7 +204,7 @@ pub async fn dev(
     let rojo_entry = config.tools.rojo.clone();
     let studio_cfg = config.studio.clone();
     let rustudio_cfg = config.rustudio.clone();
-    let opens = open_override.unwrap_or(studio_cfg.auto_open != AutoOpen::Project(false));
+    let opens = open_override.unwrap_or(studio_cfg.auto_open != AutoOpen::Local(false));
     let place = studio::configured_place(config);
 
     // The launch token travels inside the place file, so auto-connect can only

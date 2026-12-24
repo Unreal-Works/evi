@@ -17,30 +17,18 @@ pub enum Place {
 /// The place that `evi dev` opens, or would open when `studio.auto_open` is
 /// false.
 pub fn configured_place(config: &EviConfig) -> Result<Place> {
-    let project = &config.project;
-    let local = || {
-        let place = project.place_file.as_ref().unwrap_or(&project.build_output);
-        Place::Local(place.clone())
+    let AutoOpen::Place(place_id) = config.studio.auto_open else {
+        let project = &config.project;
+        let file = project.place_file.as_ref().unwrap_or(&project.build_output);
+        return Ok(Place::Local(file.clone()));
     };
-    let place_id = match config.studio.auto_open {
-        AutoOpen::Word(_) => return Ok(local()),
-        AutoOpen::Place(id) => id.get(),
-        AutoOpen::Project(_) => match project.place_id {
-            _ if project.place_file.is_some() => return Ok(local()),
-            Some(id) => id,
-            None if project.universe_id.is_some() => {
-                bail!("project.universe_id is set without a place, set studio.auto_open to its ID")
-            }
-            None => return Ok(local()),
-        },
-    };
-    let universe_id = project.universe_id.or(config.rbx.universe).with_context(|| {
+    let universe_id = config.rbx.universe.with_context(|| {
         format!(
             "evi doesn't know which game place {place_id} is in, set universe under [rbx] in evi.toml"
         )
     })?;
     Ok(Place::Cloud {
-        place_id,
+        place_id: place_id.get(),
         universe_id,
     })
 }
@@ -199,7 +187,7 @@ fn rustudio_place_args(place: &Place) -> Result<Vec<String>> {
     match place {
         Place::Local(file) => Ok(vec![file.display().to_string()]),
         Place::Cloud { place_id, .. } => bail!(
-            "Rustudio can't open place {place_id} from Roblox, set studio.auto_open to \"local\""
+            "Rustudio can't open place {place_id} from Roblox, set studio.auto_open to true for the local one"
         ),
     }
 }
@@ -439,49 +427,30 @@ mod tests {
 
     #[test]
     fn auto_open_picks_the_place() {
-        let everything = "[project]\nplace_file = \"my.rbxl\"\nplace_id = 1\nuniverse_id = 2\n\
-                          [rbx]\nuniverse = 3\n[studio]\nauto_open =";
-        let with = |auto_open: &str| place(&format!("{everything} {auto_open}"));
-        assert_eq!(with("7").unwrap(), cloud(7, 2));
-        assert_eq!(with("\"local\"").unwrap(), local("my.rbxl"));
-        assert_eq!(with("true").unwrap(), local("my.rbxl"));
-
-        let ids = "[project]\nplace_id = 1\nuniverse_id = 2\n[studio]\nauto_open =";
-        let with = |auto_open: &str| place(&format!("{ids} {auto_open}"));
-        assert_eq!(with("\"local\"").unwrap(), local("build/game.rbxl"));
-        assert_eq!(with("true").unwrap(), cloud(1, 2));
-        // `--open` opens the same place without auto_open.
-        assert_eq!(with("false").unwrap(), cloud(1, 2));
-    }
-
-    #[test]
-    fn the_game_of_a_place_comes_from_rbx() {
-        let rbx = "[rbx]\nuniverse = 3\ncreator = { type = \"group\", id = 4 }\n";
+        let with = |settings: &str| place(&format!("[rbx]\nuniverse = 3\n{settings}")).unwrap();
+        // The game alone doesn't change what evi opens. `--open` opens the same
+        // place without auto_open.
+        for auto_open in ["true", "false"] {
+            let studio = format!("[studio]\nauto_open = {auto_open}\n");
+            assert_eq!(with(&studio), local("build/game.rbxl"));
+            assert_eq!(
+                with(&format!("{studio}[project]\nplace_file = \"my.rbxl\"")),
+                local("my.rbxl")
+            );
+        }
         assert_eq!(
-            place(&format!("{rbx}[studio]\nauto_open = 7")).unwrap(),
+            with("[project]\nplace_file = \"my.rbxl\"\n[studio]\nauto_open = 7"),
             cloud(7, 3)
-        );
-        assert_eq!(
-            place(&format!("{rbx}[project]\nplace_id = 7")).unwrap(),
-            cloud(7, 3)
-        );
-        // A game alone doesn't change what evi opens.
-        assert_eq!(
-            place(&format!("{rbx}[studio]\nauto_open = true")).unwrap(),
-            local("build/game.rbxl")
         );
     }
 
     #[test]
     fn a_place_on_roblox_needs_its_game() {
-        for config in ["[studio]\nauto_open = 7", "[project]\nplace_id = 7"] {
-            let error = place(config).expect_err(config).to_string();
-            assert!(
-                error.contains("place 7") && error.contains("[rbx]"),
-                "{error}"
-            );
-        }
-        assert!(place("[project]\nuniverse_id = 2").is_err());
+        let error = place("[studio]\nauto_open = 7").unwrap_err().to_string();
+        assert!(
+            error.contains("place 7") && error.contains("[rbx]"),
+            "{error}"
+        );
     }
 
     #[test]
