@@ -31,7 +31,10 @@ auto_open = 1234567890
 universe = 9876543210
 ```
 
-`rbx.universe` is the game that the place is in.
+`rbx.universe` is the game that the place is in. Without it, or when only
+[Rustudio](rustudio.md) is installed, evi opens the local place instead and says why.
+It can't tell when Studio itself fails to open the place, for example because you
+aren't allowed to edit it.
 
 evi can't connect such a place by itself, so press **Connect** in the plugin. The
 first time, it shows what is different and asks before it changes anything. With

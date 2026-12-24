@@ -205,13 +205,13 @@ pub async fn dev(
     let studio_cfg = config.studio.clone();
     let rustudio_cfg = config.rustudio.clone();
     let opens = open_override.unwrap_or(studio_cfg.auto_open != AutoOpen::Local(false));
-    let place = studio::configured_place(config);
+    let (place, problem) = studio::configured_place(config);
 
     // The launch token travels inside the place file, so auto-connect can only
     // be offered when Studio opens a local place that evi can stamp. When
     // restarting evi dev for the same project, restore the previous ticket so
     // an already open Studio launched by evi can reconnect.
-    let launch = if studio_cfg.auto_connect && matches!(place, Ok(Place::Local(_))) {
+    let launch = if studio_cfg.auto_connect && matches!(place, Place::Local(_)) {
         if opens {
             match LaunchTicket::load_or_generate(&project_path, host, listen_port) {
                 Ok(ticket) => Some(Arc::new(ticket)),
@@ -262,13 +262,9 @@ pub async fn dev(
                 }
                 return;
             }
-            let place = match place {
-                Ok(place) => place,
-                Err(err) => {
-                    tracing::warn!(%err, "can't open Roblox Studio");
-                    return;
-                }
-            };
+            if let Some(problem) = problem {
+                tracing::warn!("opening the local place instead, because {problem}");
+            }
 
             // LiveServer runs on_listening before entering rt.block_on(server),
             // so waiting on this thread would keep HTTP from accepting the

@@ -15,22 +15,40 @@ pub enum Place {
 }
 
 /// The place that `evi dev` opens, or would open when `studio.auto_open` is
-/// false.
-pub fn configured_place(config: &EviConfig) -> Result<Place> {
+/// false. If it can't be the place on Roblox that evi.toml asks for, this is the
+/// local one, with the reason.
+pub fn configured_place(config: &EviConfig) -> (Place, Option<String>) {
+    let project = &config.project;
+    let local = Place::Local(
+        project
+            .place_file
+            .as_ref()
+            .unwrap_or(&project.build_output)
+            .clone(),
+    );
     let AutoOpen::Place(place_id) = config.studio.auto_open else {
-        let project = &config.project;
-        let file = project.place_file.as_ref().unwrap_or(&project.build_output);
-        return Ok(Place::Local(file.clone()));
+        return (local, None);
     };
-    let universe_id = config.rbx.universe.with_context(|| {
-        format!(
+    if launches_rustudio(&config.studio, &config.rustudio) {
+        let reason = format!(
+            "Rustudio can't open place {place_id} from Roblox, only Roblox Studio can (see studio.bin)"
+        );
+        return (local, Some(reason));
+    }
+    let Some(universe_id) = config.rbx.universe else {
+        let reason = format!(
             "evi doesn't know which game place {place_id} is in, set universe under [rbx] in evi.toml"
-        )
-    })?;
-    Ok(Place::Cloud {
-        place_id: place_id.get(),
-        universe_id,
-    })
+        );
+        return (local, Some(reason));
+    };
+    let place_id = place_id.get();
+    (
+        Place::Cloud {
+            place_id,
+            universe_id,
+        },
+        None,
+    )
 }
 
 /// Launch Roblox Studio for a place.
@@ -186,9 +204,7 @@ fn vinegar_content_dir() -> Option<PathBuf> {
 fn rustudio_place_args(place: &Place) -> Result<Vec<String>> {
     match place {
         Place::Local(file) => Ok(vec![file.display().to_string()]),
-        Place::Cloud { place_id, .. } => bail!(
-            "Rustudio can't open place {place_id} from Roblox, set studio.auto_open to true for the local one"
-        ),
+        Place::Cloud { place_id, .. } => bail!("Rustudio can't open place {place_id} from Roblox"),
     }
 }
 
@@ -410,8 +426,11 @@ fn find_newest_windows_studio_with_time(
 mod tests {
     use super::*;
 
-    fn place(config: &str) -> Result<Place> {
-        configured_place(&toml::from_str(config).expect("evi.toml"))
+    fn place(config: &str) -> (Place, Option<String>) {
+        // Not a launcher that is on this computer.
+        let mut config: EviConfig = toml::from_str(config).expect("evi.toml");
+        config.studio.bin.get_or_insert("studio".into());
+        configured_place(&config)
     }
 
     fn local(file: &str) -> Place {
@@ -427,7 +446,11 @@ mod tests {
 
     #[test]
     fn auto_open_picks_the_place() {
-        let with = |settings: &str| place(&format!("[rbx]\nuniverse = 3\n{settings}")).unwrap();
+        let with = |settings: &str| {
+            let (place, problem) = place(&format!("[rbx]\nuniverse = 3\n{settings}"));
+            assert_eq!(problem, None);
+            place
+        };
         // The game alone doesn't change what evi opens. `--open` opens the same
         // place without auto_open.
         for auto_open in ["true", "false"] {
@@ -445,12 +468,20 @@ mod tests {
     }
 
     #[test]
-    fn a_place_on_roblox_needs_its_game() {
-        let error = place("[studio]\nauto_open = 7").unwrap_err().to_string();
+    fn the_local_place_stands_in_for_one_that_evi_cant_open() {
+        let (opened, problem) =
+            place("[project]\nplace_file = \"my.rbxl\"\n[studio]\nauto_open = 7");
+        assert_eq!(opened, local("my.rbxl"));
+        let problem = problem.expect("no game");
         assert!(
-            error.contains("place 7") && error.contains("[rbx]"),
-            "{error}"
+            problem.contains("place 7") && problem.contains("[rbx]"),
+            "{problem}"
         );
+
+        let (opened, problem) =
+            place("[rbx]\nuniverse = 3\n[studio]\nauto_open = 7\nbin = \"rustudio\"");
+        assert_eq!(opened, local("build/game.rbxl"));
+        assert!(problem.expect("Rustudio").contains("Rustudio"));
     }
 
     #[test]
