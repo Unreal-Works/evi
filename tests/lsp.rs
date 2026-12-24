@@ -178,6 +178,22 @@ impl<'a> Editor<'a> {
         }
     }
 
+    /// The names that are suggested at a place in the file.
+    fn completions(&mut self, file: &str, line: usize, character: usize) -> Vec<String> {
+        let id = self.request(
+            "textDocument/completion",
+            json!({
+                "textDocument": { "uri": uri(&self.project.path(file)) },
+                "position": { "line": line, "character": character }
+            }),
+        );
+        let answer = self.answer(id);
+        let items = answer["result"].as_array().expect("suggestions").iter();
+        items
+            .map(|item| item["label"].as_str().expect("label").to_string())
+            .collect()
+    }
+
     /// Report changes on disk. Only asks for the problems again when told to, until
     /// they are as expected.
     fn after(&mut self, changes: &[(&str, u8)], file: &str, expected: impl Fn(&str) -> bool) {
@@ -288,6 +304,32 @@ fn new_folders_and_packages_get_their_alias() {
     });
     project.write("Packages/Package.lua", "return 1\n");
     editor.after(&[("Packages/Package.lua", CREATED)], FILE, str::is_empty);
+}
+
+#[test]
+fn jest_has_an_alias() {
+    let project = project("local count: number = require(\"@JestGlobals\").it\nreturn count\n");
+    project.write(
+        "src/shared/Matchers.luau",
+        "local JestGlobals = require(\"@JestGlobals\")\nJestGlobals.",
+    );
+    project.write("src/shared/Alias.luau", "require(\"@\")");
+    let mut editor = Editor::start(&project);
+
+    editor.open(FILE);
+    let problems = editor.problems(FILE);
+    assert!(!problems.contains("Unknown require"), "{problems}");
+    assert!(problems.contains("number"), "{problems}");
+
+    editor.open("src/shared/Matchers.luau");
+    let functions = editor.completions("src/shared/Matchers.luau", 1, 12);
+    for name in ["describe", "expect", "it", "jest"] {
+        assert!(functions.contains(&name.to_string()), "{functions:?}");
+    }
+
+    editor.open("src/shared/Alias.luau");
+    let aliases = editor.completions("src/shared/Alias.luau", 0, 10);
+    assert!(aliases.contains(&"@JestGlobals".to_string()), "{aliases:?}");
 }
 
 #[test]

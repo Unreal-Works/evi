@@ -1,6 +1,4 @@
-local ReplicatedStorage = game:GetService("ReplicatedStorage")
-
-local JestGlobals = require(ReplicatedStorage.Jest.JestGlobals)
+local JestGlobals = require("@JestGlobals")
 local stats = require("@shared/stats")
 
 local describe, expect, it = JestGlobals.describe, JestGlobals.expect, JestGlobals.it

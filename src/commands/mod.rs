@@ -531,7 +531,6 @@ pub fn full_sourcemap(config: &EviConfig, project: Option<&Path>, output: &Path)
     if !tools::run_override_if_configured(ToolKind::Rojo, &config.tools.rojo, &args)? {
         tools::rojo::run_raw(&config.tools.rojo, &args)?;
     }
-    describe_injected(output, &config.test.jest_path);
     Ok(())
 }
 
@@ -547,14 +546,6 @@ pub fn quietly<T>(verbose: bool, action: impl FnOnce() -> Result<T>) -> Result<T
         .without_time()
         .finish();
     tracing::subscriber::with_default(warnings, action)
-}
-
-/// Add what evi itself puts into the game to the project's sourcemap, so that
-/// analysis can find it.
-pub fn describe_injected(sourcemap: &Path, jest_path: &[String]) {
-    if let Err(err) = testing::jest::add_to_sourcemap(sourcemap, jest_path) {
-        tracing::warn!("analysis can't see the bundled Jest: {err:#}");
-    }
 }
 
 fn record_check_failure(

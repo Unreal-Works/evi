@@ -5,9 +5,7 @@ tests without opening Studio. It needs [Rustudio](rustudio.md#install). Jest is
 bundled, so a test only has to require it:
 
 ```lua
-local ReplicatedStorage = game:GetService("ReplicatedStorage")
-
-local JestGlobals = require(ReplicatedStorage.Jest.JestGlobals)
+local JestGlobals = require("@JestGlobals")
 local expect = JestGlobals.expect
 local it = JestGlobals.it
 
@@ -73,7 +71,7 @@ The rest is in [`evi.toml`](config.md#tests-and-coverage).
 
 evi adds Jest only to the temporary place that it tests, never to the project or to
 `evi build`. If the place already has a Jest, for example from Wally, evi uses that
-one. `jest` picks another:
+one. Tests require `@JestGlobals` either way. `jest` picks another:
 
 ```toml
 [test]
@@ -83,8 +81,9 @@ jest = "game.ReplicatedStorage.DevPackages.Jest"
 It can be a path in the game like this one, a model file, a project file, a directory,
 or `"bundled"` for evi's own.
 
-`jest_path` changes where evi puts the bundled Jest (or a file passed to `jest`). The
-first entry is a service and the last is the folder that holds `JestGlobals`:
+`jest_path` changes where evi puts the bundled Jest (or a file passed to `jest`), in
+case the game has something else in `ReplicatedStorage.Jest`. The first entry is a
+service and the last is the name of the folder:
 
 ```toml
 [test]

@@ -68,6 +68,8 @@ local Vide = require("@Vide")
 local appStore = require("@client/stores/appStore")
 ```
 
+In [tests](test.md), `@JestGlobals` is evi's Jest, unless one of these has that name.
+
 Add extra aliases or override automatic ones under `[aliases]`:
 
 ```toml

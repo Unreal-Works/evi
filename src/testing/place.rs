@@ -14,17 +14,17 @@ use librojo::{
 };
 use rbx_dom_weak::types::{Ref, Variant};
 use rbx_dom_weak::{Instance, InstanceBuilder, WeakDom, ustr};
-use serde::{Deserialize, Serialize};
+use serde::Deserialize;
 
 /// A node of the sourcemap that Rojo writes for a project.
-#[derive(Debug, Default, Serialize, Deserialize)]
+#[derive(Debug, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct SourcemapNode {
     pub name: String,
     pub class_name: String,
-    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    #[serde(default)]
     pub file_paths: Vec<PathBuf>,
-    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    #[serde(default)]
     pub children: Vec<SourcemapNode>,
 }
 
@@ -32,11 +32,6 @@ impl SourcemapNode {
     pub fn read(path: &Path) -> Result<Self> {
         let raw = fs::read(path).with_context(|| format!("failed to read {}", path.display()))?;
         serde_json::from_slice(&raw).with_context(|| format!("failed to parse {}", path.display()))
-    }
-
-    /// Whether `matches` holds for this node or any below it.
-    pub fn any(&self, matches: &impl Fn(&Self) -> bool) -> bool {
-        matches(self) || self.children.iter().any(|child| child.any(matches))
     }
 }
 

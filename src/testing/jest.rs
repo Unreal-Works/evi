@@ -5,7 +5,6 @@
 //! holds Jest because of it.
 
 use std::collections::HashSet;
-use std::fs;
 use std::path::{Path, PathBuf};
 
 use anyhow::{Context, Result, bail};
@@ -14,18 +13,21 @@ use rbx_dom_weak::{InstanceBuilder, WeakDom};
 use serde::Serialize;
 
 use crate::diagnostics::{Severity, emit_message};
-use crate::testing::coverage;
-use crate::testing::place::{self, Place, SourcemapNode};
+use crate::testing::place::{self, Place};
+use crate::tools::luau_lsp::write_shared;
 
 /// Jest Roblox and its dependencies. vendor/jest-roblox/README.md says how the
 /// file is made and where its contents come from.
 const BUNDLED: &[u8] = include_bytes!("../../vendor/jest-roblox/jest-roblox.rbxm");
 
-/// The module that tests require, with types for editors and `evi analyze`.
+/// The types of Jest's functions, for editors and `evi analyze`.
 const GLOBALS: &str = include_str!("../../vendor/jest-roblox/JestGlobals.luau");
 
-/// Default location in the DataModel that holds the injected Jest, so tests
-/// can `require(ReplicatedStorage.Jest.JestGlobals)`.
+/// Tests get Jest's functions with `require("@JestGlobals")`, the name that Jest
+/// itself uses and that its Wally package usually has.
+pub const GLOBALS_ALIAS: &str = "JestGlobals";
+
+/// Default location in the DataModel that holds the injected Jest.
 pub const DEFAULT_PATH: &[&str] = &["ReplicatedStorage", "Jest"];
 
 pub fn default_path() -> Vec<String> {
@@ -299,6 +301,13 @@ pub fn add_support(
                 .with_property("Value", serde_json::to_string(options)?),
         )
         .with_child(reference("Jest", jest))
+        // Jest hands out its functions for any module with this name, so the
+        // alias works no matter which Jest this is and where it lies.
+        .with_child(
+            InstanceBuilder::new("ModuleScript")
+                .with_name(GLOBALS_ALIAS)
+                .with_property("Source", "error(\"JestGlobals only works in tests\")\n"),
+        )
         .with_child(projects)
         .with_child(
             InstanceBuilder::new("Folder")
@@ -703,6 +712,9 @@ local function resolveWithAliases(
 		container = container.Parent
 	end
 
+	if aliasLower == "jestglobals" and remainder == "" then
+		return game:GetService("ServerStorage").EviTest.JestGlobals
+	end
 	return original(relativeTo, instancePath)
 end
 
@@ -719,100 +731,13 @@ pub fn needs_build(path: &Path) -> bool {
             .is_some_and(|name| name.to_string_lossy().ends_with(".project.json"))
 }
 
-/// Tell luau-lsp about the bundled Jest.
-///
-/// Tests require it from the configured path, which only exists while evi runs
-/// them, so analysis would otherwise report every one of those requires.
-/// Projects without tests, or with a Jest of their own, are left alone.
-pub fn add_to_sourcemap(path: &Path, target: &[String]) -> Result<()> {
-    let mut root = SourcemapNode::read(path)?;
-    if !describe_jest(&mut root, &types_path(), target)? {
-        return Ok(());
-    }
-    write_types()?;
-    fs::write(path, serde_json::to_string(&root)?)
-        .with_context(|| format!("failed to write {}", path.display()))
-}
-
-fn describe_jest(root: &mut SourcemapNode, types: &Path, target: &[String]) -> Result<bool> {
-    let (service, parents, folder_name) = split_target(target)?;
-    let has_tests = root.any(&|node| {
-        node.class_name == "ModuleScript"
-            && node.file_paths.iter().any(|path| {
-                let path = path.to_string_lossy().replace('\\', "/");
-                coverage::is_test(&path) && !is_dependency(&path)
-            })
-    });
-    let has_jest = root.any(&|node| node.name.eq_ignore_ascii_case("jest"));
-    if root.class_name != "DataModel" || !has_tests || has_jest {
-        return Ok(false);
-    }
-
-    let service_index = root
-        .children
-        .iter()
-        .position(|child| child.class_name == service)
-        .unwrap_or_else(|| {
-            root.children.push(SourcemapNode {
-                name: service.to_string(),
-                class_name: service.to_string(),
-                ..SourcemapNode::default()
-            });
-            root.children.len() - 1
-        });
-    let mut current = &mut root.children[service_index];
-    for segment in parents {
-        let next_index = current
-            .children
-            .iter()
-            .position(|child| child.name == *segment)
-            .unwrap_or_else(|| {
-                current.children.push(SourcemapNode {
-                    name: segment.to_string(),
-                    class_name: "Folder".to_string(),
-                    ..SourcemapNode::default()
-                });
-                current.children.len() - 1
-            });
-        current = &mut current.children[next_index];
-    }
-    if current
-        .children
-        .iter()
-        .any(|child| child.name == folder_name)
-    {
-        return Ok(false);
-    }
-    current.children.push(SourcemapNode {
-        name: folder_name.to_string(),
-        class_name: "Folder".to_string(),
-        children: vec![SourcemapNode {
-            name: "JestGlobals".to_string(),
-            class_name: "ModuleScript".to_string(),
-            file_paths: vec![types.to_path_buf()],
-            ..SourcemapNode::default()
-        }],
-        ..SourcemapNode::default()
-    });
-    Ok(true)
-}
-
-fn types_path() -> PathBuf {
-    std::env::temp_dir()
+/// The file with the types of `GLOBALS_ALIAS`, for the generated `.luaurc`.
+pub fn types_file() -> Result<PathBuf> {
+    let path = std::env::temp_dir()
         .join("evi-jest-types")
-        .join("JestGlobals.luau")
-}
-
-fn write_types() -> Result<()> {
-    let path = types_path();
-    if fs::read(&path).is_ok_and(|current| current == GLOBALS.as_bytes()) {
-        return Ok(());
-    }
-    if let Some(parent) = path.parent() {
-        fs::create_dir_all(parent)
-            .with_context(|| format!("failed to create {}", parent.display()))?;
-    }
-    fs::write(&path, GLOBALS).with_context(|| format!("failed to write {}", path.display()))
+        .join("JestGlobals.luau");
+    write_shared(&path, GLOBALS)?;
+    Ok(path)
 }
 
 #[cfg(test)]
@@ -953,57 +878,6 @@ mod tests {
         let mut forced = place(vec![packages()]);
         let jest = install(&mut forced, &Choice::Bundled, &default_path()).expect("install");
         assert_eq!(forced.full_name(jest), "ReplicatedStorage.Jest._Index.Jest");
-    }
-
-    #[test]
-    fn sourcemap_gets_jest_only_for_tests_that_need_it() {
-        let sourcemap = |file: &str, sibling: &str| -> SourcemapNode {
-            serde_json::from_value(serde_json::json!({
-                "name": "game", "className": "DataModel", "children": [
-                    { "name": "ReplicatedStorage", "className": "ReplicatedStorage", "children": [
-                        { "name": "a", "className": "ModuleScript", "filePaths": [file] },
-                        { "name": sibling, "className": "Folder" },
-                    ] },
-                ],
-            }))
-            .expect("sourcemap")
-        };
-        let types = Path::new("/types/JestGlobals.luau");
-        let default = default_path();
-
-        let mut tested = sourcemap("src/a.spec.luau", "Shared");
-        assert!(describe_jest(&mut tested, types, &default).expect("describe"));
-        let jest = &tested.children[0].children[2];
-        assert_eq!(jest.name, "Jest");
-        assert_eq!(jest.children[0].file_paths, [types]);
-
-        let mut nested = sourcemap("src/a.spec.luau", "Shared");
-        let custom = vec![
-            "ReplicatedStorage".to_string(),
-            "Shared".to_string(),
-            "Testing".to_string(),
-            "Jest".to_string(),
-        ];
-        assert!(describe_jest(&mut nested, types, &custom).expect("describe"));
-        let shared = &nested.children[0].children[1];
-        assert_eq!(shared.name, "Shared");
-        assert_eq!(shared.children[0].name, "Testing");
-        assert_eq!(shared.children[0].children[0].name, "Jest");
-        assert_eq!(
-            shared.children[0].children[0].children[0].file_paths,
-            [types]
-        );
-
-        assert!(
-            !describe_jest(&mut sourcemap("src/a.luau", "Shared"), types, &default)
-                .expect("describe")
-        );
-        assert!(
-            !describe_jest(&mut sourcemap("src/a.spec.luau", "Jest"), types, &default)
-                .expect("describe")
-        );
-        let mut package = sourcemap("Packages/_Index/x/a.spec.luau", "Shared");
-        assert!(!describe_jest(&mut package, types, &default).expect("describe"));
     }
 
     #[test]

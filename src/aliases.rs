@@ -17,6 +17,8 @@ use librojo::{
 use rbx_dom_weak::types::{Ref, Variant};
 use rbx_dom_weak::{HashMapExt as _, UstrMap, ustr};
 
+use crate::testing::jest::{self, GLOBALS_ALIAS};
+
 /// Where Wally installs packages, in priority order when two realms share a name.
 const PACKAGE_DIRS: [&str; 3] = ["Packages", "ServerPackages", "DevPackages"];
 
@@ -161,7 +163,8 @@ fn package_alias_from_file(path: &Path) -> Option<&str> {
 ///
 /// Configured aliases keep `@` and `~` targets as written and turn filesystem
 /// paths into absolute paths. Direct folders inside `src_dirs` and installed
-/// Wally packages are added underneath without overriding configured aliases.
+/// Wally packages are added underneath without overriding configured aliases. The
+/// bundled Jest comes last. Its alias only exists during `evi test` in Roblox.
 pub fn for_luaurc(
     configured: &BTreeMap<String, String>,
     project_root: &Path,
@@ -200,6 +203,14 @@ pub fn for_luaurc(
         }
         let cleaned: PathBuf = path.components().collect();
         aliases.insert(name, cleaned.display().to_string().replace('\\', "/"));
+    }
+
+    if seen.insert(GLOBALS_ALIAS.to_ascii_lowercase()) {
+        let types = jest::types_file()?;
+        aliases.insert(
+            GLOBALS_ALIAS.to_string(),
+            types.display().to_string().replace('\\', "/"),
+        );
     }
 
     Ok(aliases)

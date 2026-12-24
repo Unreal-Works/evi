@@ -57,7 +57,6 @@ impl Sourcemaps {
         // The server may be reading the last one.
         let partial = output.with_extension("tmp");
         self.run_rojo(&project.project_file, &partial)?;
-        crate::commands::describe_injected(&partial, &project.jest_path);
         fs::rename(&partial, &output)
             .with_context(|| format!("failed to write {}", output.display()))
     }
