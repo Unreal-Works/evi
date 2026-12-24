@@ -54,15 +54,3 @@ path = "assets"
 [evi.toml](config.md#assets) lists the others, such as more than one folder.
 
 IDs are kept in [`evi.lock`](rbx.md#evilock).
-
-## From `[assets]` to `[rbx.assets]`
-
-evi used to write one module for assets and another for the IDs of products and the
-like. Now it stops at an `[assets]` section and shows what to write instead:
-
-- The settings go under `[rbx.assets]`, but `output` and `typescript` go under `[rbx]`.
-- `require(Shared.assets)` becomes `require(Shared.roblox).assets`.
-- With `inputs`, each folder is a table in there instead of a module.
-- Delete the old module and add the new one to `.gitignore`.
-
-`evi.lock` stays as it is, so nothing is uploaded again.
