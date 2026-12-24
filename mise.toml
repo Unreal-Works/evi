@@ -1,4 +1,5 @@
 [tools]
+bun = "latest"
 "github:Unreal-Works/cmdshim" = "latest"
 "github:rustudio-org/rustudio" = "latest"
 lefthook = "latest"
@@ -19,11 +20,11 @@ run = "mdbook serve docs --open"
 [tasks.schema]
 run = "cargo run --quiet -- schema > docs/src/evi.schema.json"
 
-# Needs Node for npm. See vendor/jest-roblox/README.md.
+# evi embeds vendor/jest-roblox/jest-roblox.rbxm into projects.
 [tasks.bundle-jest]
 dir = "vendor/jest-roblox"
 run = [
-  "npm ci --ignore-scripts",
+  "bun install --frozen-lockfile --ignore-scripts",
   "cargo run --quiet -- tool rojo build jest.project.json -o jest-roblox.rbxm",
 ]
 
