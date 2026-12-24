@@ -130,8 +130,9 @@ fn one_module_names_everything() {
     project.write("assets/ui/coin.png", PNG);
     lock_for(&project, "assets/ui/coin.png", 12345);
     let config = project.read("evi.toml");
+    // With Rustudio as the Studio, an uploaded file would stay local.
     let config = format!(
-        "{config}extensions = true\n\n[rbx]\nuniverse = 5\n\
+        "{config}extensions = true\n\n[studio]\nbin = \"RobloxStudioBeta.exe\"\n\n[rbx]\nuniverse = 5\n\
          creator = {{ type = \"group\", id = 7 }}\ntypescript = true\n\n\
          [rbx.products.pouch]\nname = \"Pouch\"\nprice = 49\nid = 11\n"
     );
