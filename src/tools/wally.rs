@@ -116,7 +116,16 @@ pub fn add(packages: &[String], options: AddOptions) -> Result<()> {
 
     spawn_wally(move || {
         let project_path = PathBuf::from(".");
-        let manifest = Manifest::load(&project_path)
+        let manifest_path = project_path.join(MANIFEST_FILE_NAME);
+        // Only written along with the packages, once those are found.
+        let is_new = !manifest_path.exists();
+        let original = if is_new {
+            new_manifest(&project_path)
+        } else {
+            fs::read_to_string(&manifest_path)
+                .with_context(|| format!("failed to read {}", manifest_path.display()))?
+        };
+        let manifest = Manifest::from_slice(original.as_bytes())
             .with_context(|| format!("failed to load {MANIFEST_FILE_NAME}"))?;
 
         let parsed_specs: Vec<AddSpec> = names
@@ -168,9 +177,6 @@ pub fn add(packages: &[String], options: AddOptions) -> Result<()> {
             .zip(git_sources)
             .collect();
 
-        let manifest_path = project_path.join(MANIFEST_FILE_NAME);
-        let original = fs::read_to_string(&manifest_path)
-            .with_context(|| format!("failed to read {}", manifest_path.display()))?;
         let alias = options.alias.as_deref();
         let (updated, mut added) =
             apply_add_edits(&original, options.section, &resolved_entries, alias)?;
@@ -179,6 +185,9 @@ pub fn add(packages: &[String], options: AddOptions) -> Result<()> {
         git_packages::read(&updated)?;
         fs::write(&manifest_path, updated)
             .with_context(|| format!("failed to write {}", manifest_path.display()))?;
+        if is_new {
+            tracing::info!(path = MANIFEST_FILE_NAME, "created file");
+        }
 
         for (alias, req) in added {
             tracing::info!(
@@ -229,6 +238,32 @@ pub fn remove(packages: &[String], section: DependencySection, no_sync: bool) ->
 
         Ok(())
     })
+}
+
+/// Make a wally.toml in the current directory if it has none.
+pub fn ensure_manifest() -> Result<()> {
+    let path = Path::new(MANIFEST_FILE_NAME);
+    if path.exists() {
+        return Ok(());
+    }
+    fs::write(path, new_manifest(Path::new(".")))
+        .with_context(|| format!("failed to write {MANIFEST_FILE_NAME}"))?;
+    tracing::info!(path = MANIFEST_FILE_NAME, "created file");
+    Ok(())
+}
+
+/// The wally.toml of a project without packages, named after its folder. Wally needs a
+/// scope too, but only uses it to publish.
+fn new_manifest(project_path: &Path) -> String {
+    let name = project_path
+        .canonicalize()
+        .ok()
+        .and_then(|path| git_packages::clean_name(&path.file_name()?.to_string_lossy()))
+        .unwrap_or_else(|| "project".to_string());
+    format!(
+        "[package]\nname = \"game/{name}\"\nversion = \"0.1.0\"\n\
+         registry = \"https://github.com/UpliftGames/wally-index\"\nrealm = \"shared\"\n"
+    )
 }
 
 pub fn sync(locked: bool) -> Result<()> {

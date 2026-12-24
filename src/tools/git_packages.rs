@@ -408,25 +408,27 @@ fn made_up_manifest(repository: &Repository, tree: &Tree, source: &Source) -> Re
     )
 }
 
+/// A name as Wally allows it, if anything is left of it then.
+pub fn clean_name(name: &str) -> Option<String> {
+    let name: String = name
+        .chars()
+        .map(|c| match c.to_ascii_lowercase() {
+            c if c.is_ascii_alphanumeric() => c,
+            _ => '-',
+        })
+        .take(64)
+        .collect();
+    Some(name.trim_matches('-').to_string()).filter(|name| !name.is_empty())
+}
+
 /// The owner and the repository, or the folder in it, as Wally allows them.
 fn made_up_name(source: &Source) -> (String, String) {
-    let clean = |name: &str| {
-        let name: String = name
-            .chars()
-            .map(|c| match c.to_ascii_lowercase() {
-                c if c.is_ascii_alphanumeric() => c,
-                _ => '-',
-            })
-            .take(64)
-            .collect();
-        Some(name.trim_matches('-').to_string()).filter(|name| !name.is_empty())
-    };
     let url = source.git.trim_end_matches('/');
     let mut parts = url
         .strip_suffix(".git")
         .unwrap_or(url)
         .rsplit(['/', ':'])
-        .filter_map(clean);
+        .filter_map(clean_name);
     let repository = parts.next();
     let owner = parts.next();
     // Many packages are in a folder that says nothing about them.
@@ -436,7 +438,7 @@ fn made_up_name(source: &Source) -> (String, String) {
         .unwrap_or_default()
         .rsplit('/')
         .filter(|part| !matches!(*part, "src" | "lib"))
-        .find_map(clean);
+        .find_map(clean_name);
     (
         owner.unwrap_or_else(|| "git".to_string()),
         folder

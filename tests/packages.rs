@@ -490,3 +490,54 @@ fn explains_why_a_repository_is_no_package() {
     }
     assert_eq!(project.read("wally.toml"), before);
 }
+
+#[test]
+fn makes_a_missing_manifest() {
+    let project = project("");
+    let manifest = "[package]\nname = \"game/game\"\nversion = \"0.1.0\"\n\
+                    registry = \"https://github.com/UpliftGames/wally-index\"\nrealm = \"shared\"\n";
+    // The registry in a new manifest is on GitHub, so lead Git to the one here.
+    project.write(
+        "../home/.gitconfig",
+        format!(
+            "[url \"file://{}\"]\n\tinsteadOf = https://github.com/UpliftGames/wally-index\n",
+            project.root.join("index").display()
+        ),
+    );
+    let run = |args: &[&str]| {
+        fs::remove_file(project.path("wally.toml")).ok();
+        fs::remove_file(project.path("wally.lock")).ok();
+        project
+            .command(args)
+            .env("HOME", project.root.join("home"))
+            .output()
+            .expect("evi runs")
+    };
+
+    for args in [&["sync"][..], &["install"], &["lock"]] {
+        let output = run(args);
+        assert!(output.status.success(), "{args:?}: {}", text(&output));
+        assert_eq!(project.read("wally.toml"), manifest);
+        assert!(project.path("wally.lock").exists());
+    }
+    for command in ["add", "install"] {
+        let output = run(&[command, "test/shapes", "--dev"]);
+        assert!(output.status.success(), "{command}: {}", text(&output));
+        assert_eq!(
+            project.read("wally.toml"),
+            format!("{manifest}\n[dev-dependencies]\nshapes = \"test/shapes@1.0.0\"\n")
+        );
+        assert!(project.path("DevPackages/shapes.lua").exists());
+    }
+
+    // These have nothing to put in it, or only look.
+    for args in [
+        &["add", "test/nothing"][..],
+        &["remove", "shapes"],
+        &["sync", "--locked"],
+        &["lock", "--check"],
+    ] {
+        assert!(!run(args).status.success(), "{args:?}");
+        assert!(!project.path("wally.toml").exists(), "{args:?}");
+    }
+}

@@ -100,7 +100,7 @@ Check types. Takes `-- <PATHS>`.
 ## evi add
 
 Add packages: `evi add scope/name`, `scope/name@version` or the URL of a Git repository.
-See [Packages](packages.md).
+Makes a `wally.toml` if there is none. See [Packages](packages.md).
 
 - `--dev`: to `dev-dependencies`.
 - `--server`: to `server-dependencies`.
@@ -120,13 +120,14 @@ repository.
 
 ## evi sync
 
-Install the packages.
+Install the packages. Makes a `wally.toml` if there is none, except with `--locked`.
 
 - `--locked`: fail if a lockfile is missing or out of date.
 
 ## evi lock
 
 Update `wally.lock`, and the commits in `evi.lock`, without installing anything.
+Makes a `wally.toml` if there is none, except with `--check`.
 
 - `-U`, `--upgrade`: allow newer versions of all packages.
 - `-P`, `--upgrade-package <PACKAGE>`: allow newer versions of this one.

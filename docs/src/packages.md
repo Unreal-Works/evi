@@ -1,12 +1,8 @@
 # Packages
 
 evi installs packages from [Wally](https://wally.run/) and from
-[Git repositories](#from-a-git-repository). They are listed in `wally.toml`, which this
-makes:
-
-```sh
-evi tool wally init
-```
+[Git repositories](#from-a-git-repository). They are listed in `wally.toml`, which evi
+makes when you add the first one:
 
 ```sh
 evi add evaera/promise          # the latest version

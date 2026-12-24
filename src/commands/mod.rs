@@ -816,6 +816,12 @@ pub fn remove(
 }
 
 pub fn sync(config: &EviConfig, locked: bool) -> Result<()> {
+    if !config.tools.wally.enabled {
+        bail!("tool 'wally' is disabled in evi.toml");
+    }
+    if !locked {
+        tools::wally::ensure_manifest()?;
+    }
     // Another Wally doesn't know packages from Git.
     if !locked
         && !tools::wally::has_git_dependencies()?
@@ -826,9 +832,6 @@ pub fn sync(config: &EviConfig, locked: bool) -> Result<()> {
         )?
     {
         return Ok(());
-    }
-    if !config.tools.wally.enabled {
-        bail!("tool 'wally' is disabled in evi.toml");
     }
     tools::wally::sync(locked)
 }
@@ -841,6 +844,9 @@ pub fn lock(
 ) -> Result<()> {
     if !config.tools.wally.enabled {
         bail!("tool 'wally' is disabled in evi.toml");
+    }
+    if !check {
+        tools::wally::ensure_manifest()?;
     }
     tools::wally::lock(upgrade, upgrade_packages, check)
 }
