@@ -191,6 +191,10 @@
           "format": "uint64",
           "minimum": 1,
           "type": "integer"
+        },
+        {
+          "const": -1,
+          "description": "The place that players start in."
         }
       ],
       "description": "What `evi dev` opens in Studio."
@@ -1113,7 +1117,7 @@
             }
           ],
           "default": false,
-          "description": "Open Studio with `evi dev`: true for the place on this computer, or the ID of a place on Roblox, which has to be in the game of `rbx.universe`."
+          "description": "Open Studio with `evi dev`: true for the place on this computer, or the ID of a place on Roblox, which has to be in the game of `rbx.universe`. With -1, evi looks up the place that players of that game start in."
         },
         "bin": {
           "description": "The program to open instead of the installed Studio.",

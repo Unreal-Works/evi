@@ -28,6 +28,7 @@ use crate::tools::ToolExitError;
 use api::{Client, Failure};
 use items::{Change, Icons, Item, Kind, Live, Plan, Step};
 
+pub use api::start_place;
 pub use import::import;
 pub use publish::publish;
 

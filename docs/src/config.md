@@ -82,7 +82,8 @@ Vide = "modules/Vide"
 ```toml
 [studio]
 # Open Studio with evi dev: true for the place on this computer, or the ID of a
-# place on Roblox, which has to be in the game of rbx.universe
+# place on Roblox, which has to be in the game of rbx.universe. -1 is the place that
+# players of that game start in
 auto_open = false
 
 # Connect the Studio that evi dev opens
