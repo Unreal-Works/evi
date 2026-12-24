@@ -19,6 +19,29 @@ evi opens `project.place_file`, or `project.build_output` when that isn't set, a
 builds the place first if the file doesn't exist. When you restart `evi dev`, a
 Studio that it opened before connects again by itself.
 
+## Open a place on Roblox
+
+Set `auto_open` to the ID of the place, which `print(game.PlaceId)` shows in Studio:
+
+```toml
+[studio]
+auto_open = 1234567890
+
+[rbx]
+universe = 9876543210
+```
+
+`rbx.universe` is the game that the place is in. Without it, or when only
+[Rustudio](rustudio.md) is installed, evi opens the local place instead and says why.
+It can't tell when Studio itself fails to open the place, for example because you
+aren't allowed to edit it.
+
+evi can't connect such a place by itself, so press **Connect** in the plugin. The
+first time, it shows what is different and asks before it changes anything. With
+**Auto Reconnect** on in the plugin's settings, it connects by itself when you open
+the same place again. Restarting `evi dev` opens another Studio, unless you use
+`--no-open`.
+
 ## Connect by hand
 
 evi installs its Studio plugin when it opens Studio. If you open Studio yourself,
@@ -29,14 +52,6 @@ evi plugin install
 ```
 
 Use this plugin and not the one from Rojo, which can't write changes back.
-
-A place on Roblox also needs connecting by hand. evi opens it when both IDs are set:
-
-```toml
-[project]
-place_id = 1234567890
-universe_id = 9876543210
-```
 
 ## Changes from Studio
 

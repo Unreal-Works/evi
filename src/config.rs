@@ -1,6 +1,7 @@
 use std::collections::BTreeMap;
 use std::fmt;
 use std::fs;
+use std::num::NonZeroU64;
 use std::path::{Path, PathBuf};
 
 use anyhow::{Context, Result, bail};
@@ -61,10 +62,6 @@ pub struct ProjectConfig {
     pub src_dirs: Vec<PathBuf>,
     /// What `evi dev` opens instead of `build_output`.
     pub place_file: Option<PathBuf>,
-    /// A place on Roblox for `evi dev` to open. Needs `universe_id` too.
-    pub place_id: Option<u64>,
-    /// The game that `place_id` is in.
-    pub universe_id: Option<u64>,
 }
 
 impl Default for ProjectConfig {
@@ -75,8 +72,6 @@ impl Default for ProjectConfig {
             build_output: PathBuf::from("build/game.rbxl"),
             src_dirs: vec![PathBuf::from("src")],
             place_file: None,
-            place_id: None,
-            universe_id: None,
         }
     }
 }
@@ -96,8 +91,9 @@ pub struct BuildConfig {
 #[derive(Debug, Clone, Serialize, Deserialize, JsonSchema)]
 #[serde(default)]
 pub struct StudioConfig {
-    /// Open Studio with `evi dev`.
-    pub auto_open: bool,
+    /// Open Studio with `evi dev`: true for the place on this computer, or the ID
+    /// of a place on Roblox, which has to be in the game of `rbx.universe`.
+    pub auto_open: AutoOpen,
     /// Make the Studio instance opened by `evi dev` connect to its dev server
     /// automatically. Only applies to local place files.
     pub auto_connect: bool,
@@ -113,12 +109,30 @@ pub struct StudioConfig {
 impl Default for StudioConfig {
     fn default() -> Self {
         Self {
-            auto_open: false,
+            auto_open: AutoOpen::default(),
             auto_connect: true,
             bin: None,
             args: Vec::new(),
             content: None,
         }
+    }
+}
+
+/// What `evi dev` opens in Studio.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(
+    untagged,
+    expecting = "expected true, false or the ID of a place on Roblox"
+)]
+pub enum AutoOpen {
+    /// The place on this computer, or nothing.
+    Local(bool),
+    Place(NonZeroU64),
+}
+
+impl Default for AutoOpen {
+    fn default() -> Self {
+        Self::Local(false)
     }
 }
 
@@ -862,8 +876,39 @@ impl EviConfig {
         crate::tools::stylua::parse_settings(&parsed.fmt)
             .and_then(|_| crate::tools::selene::parse_settings(&parsed.lint))
             .with_context(|| format!("failed to parse config file {}", path.display()))?;
+        for (setting, instead) in removed_settings(&raw) {
+            tracing::warn!(
+                "{setting} in {} does nothing anymore, {instead}",
+                path.display()
+            );
+        }
         Ok((parsed, Some(path)))
     }
+}
+
+/// Settings from older versions that the file still has, and what to do about
+/// each. Without this, evi would ignore them silently.
+fn removed_settings(raw: &str) -> Vec<(&'static str, &'static str)> {
+    let project = toml::from_str::<toml::Table>(raw)
+        .ok()
+        .and_then(|config| config.get("project")?.as_table().cloned())
+        .unwrap_or_default();
+    [
+        (
+            "place_id",
+            "project.place_id",
+            "set studio.auto_open to the ID instead",
+        ),
+        (
+            "universe_id",
+            "project.universe_id",
+            "set rbx.universe instead",
+        ),
+    ]
+    .into_iter()
+    .filter(|(key, ..)| project.contains_key(*key))
+    .map(|(_, setting, instead)| (setting, instead))
+    .collect()
 }
 
 pub fn render_default_toml(rojo_project: &str) -> String {
@@ -882,6 +927,38 @@ pub fn render_default_toml(rojo_project: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn auto_open_is_a_boolean_or_a_place() {
+        let parse = |value: &str| {
+            toml::from_str::<EviConfig>(&format!("[studio]\nauto_open = {value}"))
+                .map(|config| config.studio.auto_open)
+        };
+        assert_eq!(parse("true").unwrap(), AutoOpen::Local(true));
+        assert_eq!(parse("false").unwrap(), AutoOpen::Local(false));
+        assert_eq!(
+            parse("1234567890").unwrap(),
+            AutoOpen::Place(NonZeroU64::new(1234567890).unwrap())
+        );
+        // game.PlaceId is 0 in a place that isn't on Roblox.
+        for wrong in ["0", "-1", "\"local\"", "\"1234567890\""] {
+            let error = parse(wrong).expect_err(wrong).to_string();
+            assert!(error.contains("the ID of a place on Roblox"), "{error}");
+        }
+    }
+
+    #[test]
+    fn removed_settings_are_not_ignored_silently() {
+        let settings = |raw| -> Vec<_> {
+            let found = removed_settings(raw).into_iter();
+            found.map(|(setting, _)| setting).collect()
+        };
+        assert_eq!(
+            settings("[project]\nplace_id = 1\nuniverse_id = 2"),
+            ["project.place_id", "project.universe_id"]
+        );
+        assert!(settings("[rbx]\nuniverse = 2\n[project]\nplace_file = \"a.rbxl\"").is_empty());
+    }
 
     #[test]
     fn default_template_parses() {

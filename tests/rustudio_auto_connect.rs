@@ -129,7 +129,7 @@ struct DevSession {
 }
 
 impl DevSession {
-    fn start(rustudio: &Path, auto_connect: bool) -> Self {
+    fn start(rustudio: &Path, auto_open: &str, auto_connect: bool) -> Self {
         static NEXT: AtomicU32 = AtomicU32::new(0);
         let nanos = SystemTime::now()
             .duration_since(UNIX_EPOCH)
@@ -175,7 +175,7 @@ impl DevSession {
             project.join("evi.toml"),
             format!(
                 "[project]\nbuild_output = \"build/game.rbxl\"\n\n\
-                 [studio]\nauto_open = true\nauto_connect = {auto_connect}\n\
+                 [studio]\nauto_open = {auto_open}\nauto_connect = {auto_connect}\n\
                  bin = {:?}\nargs = [{rustudio_args}]\n\n\
                  [assets]\npath = \"assets\"\noutput = \"src/assets.luau\"\n\n\
                  [bridge]\nlisten_port = {}\n",
@@ -324,7 +324,7 @@ fn launched_rustudio_auto_connects_and_syncs_both_ways() {
     else {
         return;
     };
-    let session = DevSession::start(&rustudio, true);
+    let session = DevSession::start(&rustudio, "true", true);
 
     // Edits made before the plugin's first sync would wait on Rojo's
     // confirmation prompt, which nobody can answer headless. The plugin starts
@@ -396,7 +396,7 @@ fn without_auto_connect_the_plugin_stays_disconnected() {
     else {
         return;
     };
-    let session = DevSession::start(&rustudio, false);
+    let session = DevSession::start(&rustudio, "true", false);
     wait_until(SYNC_TIMEOUT, || session.plugin_loaded().then_some(()))
         .expect("evi's plugin never loaded in Rustudio");
 
@@ -411,4 +411,23 @@ fn without_auto_connect_the_plugin_stays_disconnected() {
         Some(Value::Null),
         "a place opened without a launch stamp synced anyway"
     );
+}
+
+/// Rustudio can't open places from Roblox, so evi builds, opens and connects the
+/// local one instead.
+#[test]
+fn the_local_place_opens_when_the_one_on_roblox_cant() {
+    let Some(rustudio) = rustudio_or_skip("the_local_place_opens_when_the_one_on_roblox_cant")
+    else {
+        return;
+    };
+    let session = DevSession::start(&rustudio, "1234567890", true);
+    wait_until(SYNC_TIMEOUT, || {
+        session
+            .output_contains("Starting evi DataModel syncback watcher")
+            .then_some(())
+    })
+    .expect("evi's plugin never connected to evi dev");
+    let log = fs::read_to_string(session.root.join("evi-dev.log")).expect("log");
+    assert!(log.contains("opening the local place instead"), "{log}");
 }
