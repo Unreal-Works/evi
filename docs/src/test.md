@@ -23,9 +23,15 @@ evi test --coverage           # table in the terminal and coverage/lcov.info
 ```
 
 Tests run on the server. The game's own scripts stay off, so that they don't get in
-the way. `--run-scripts` turns them on. Larger suites are sharded across parallel
-Rustudio workers automatically. Pass `-j` / `--workers` (or set `test.workers`) to pick
-a worker count directly.
+the way. `--run-scripts` turns them on.
+
+There is no player either, unless the game's scripts run. Tests that need one, such as
+those that ask a client something, can have it without the scripts:
+
+```toml
+[test]
+player = true
+```
 
 [examples/testing](https://github.com/Unreal-Works/evi/tree/master/examples/testing) is
 a small project to try it on.
@@ -43,6 +49,20 @@ evi test -u
 
 With `--ci`, a missing snapshot fails the test instead of being written. That is the
 default where the `CI` environment variable is set, as on GitHub Actions.
+
+## Parallel workers
+
+evi splits larger suites between several Rustudios, also when they have a
+`jest.config.luau`. Each is a game of its own, so test files can't rely on what another
+file left behind. `-j` or [`workers`](config.md#tests-and-coverage) sets how many there
+are, and `-j 1` runs everything in one.
+
+All get about the same amount of work. For that, evi remembers how long each test file
+took, in its cache folder outside of the project. On the first run, such as on a new CI
+runner, it goes by the size of the files.
+
+A config with `bail` always gets one worker, because the others wouldn't know when to
+stop.
 
 ## Time limits
 

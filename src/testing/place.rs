@@ -92,6 +92,20 @@ impl Place {
         }
     }
 
+    /// A place with an empty module for each path.
+    #[cfg(test)]
+    pub fn with_files(paths: &[&str]) -> Self {
+        let mut place = Self::from_dom(WeakDom::new(InstanceBuilder::new("DataModel")));
+        for path in paths {
+            let root = place.dom.root_ref();
+            let id = place
+                .dom
+                .insert(root, InstanceBuilder::new("ModuleScript").with_name(*path));
+            place.files.insert(path.to_string(), id);
+        }
+        place
+    }
+
     /// Pair the place's scripts with their source files. `sourcemap` has to
     /// include every instance, not only scripts, and hold absolute paths.
     pub fn attach_sourcemap(&mut self, sourcemap: &Path) -> Result<()> {

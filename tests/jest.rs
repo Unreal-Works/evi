@@ -49,6 +49,19 @@ impl Project {
         )
     }
 
+    /// The modules in tests/fixtures/sandbox.
+    fn sandbox() -> Self {
+        let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/sandbox");
+        let project = Self::new("sandbox", &[]);
+        for entry in fs::read_dir(root).expect("read fixture") {
+            let path = entry.expect("entry").path();
+            let name = path.file_name().unwrap().to_string_lossy();
+            let contents = fs::read_to_string(&path).expect("read module");
+            project.write(&format!("src/shared/{name}"), &contents);
+        }
+        project
+    }
+
     fn write(&self, path: &str, contents: &str) {
         let path = self.0.join(path);
         fs::create_dir_all(path.parent().expect("parent")).expect("create directory");
@@ -57,6 +70,11 @@ impl Project {
 
     fn read(&self, path: &str) -> String {
         fs::read_to_string(self.0.join(path)).unwrap_or_else(|err| panic!("{path}: {err}"))
+    }
+
+    /// Where evi keeps what it remembers, apart from the real one.
+    fn cache(&self) -> PathBuf {
+        self.0.join(".cache")
     }
 
     fn evi(&self, args: &[&str]) -> Run {
@@ -72,6 +90,7 @@ impl Project {
             .env_remove("CLICOLOR_FORCE")
             .env(name, value)
             .env_remove("CI")
+            .env("XDG_CACHE_HOME", self.cache())
             .output()
             .expect("run evi");
         Run::from(output)
@@ -437,6 +456,93 @@ fn game_scripts_only_run_when_asked() {
 }
 
 #[test]
+fn a_player_is_there_when_asked() {
+    if !has_rustudio() {
+        return;
+    }
+    let project = Project::new(
+        "player",
+        &[(
+            "src/shared/Player.spec.luau",
+            &spec(
+                "it(\"looks\", function()\n    \
+                 print(\"players:\", #game:GetService(\"Players\"):GetPlayers())\nend)",
+            ),
+        )],
+    );
+    let run = |args: &[&str]| project.evi(&[&["test"], args].concat());
+    run(&[]).expect(0, &["players: 0"]);
+    run(&["--player"]).expect(0, &["players: 1"]);
+    run(&["--run-scripts"]).expect(0, &["players: 1"]);
+    run(&["--run-scripts", "--no-player"]).expect(0, &["players: 0"]);
+    project.write("evi.toml", "[test]\nplayer = true\n");
+    run(&[]).expect(0, &["players: 1"]);
+    run(&["--no-player"]).expect(0, &["players: 0"]);
+}
+
+#[test]
+fn results_arrive_when_the_client_answers_last() {
+    if !has_rustudio() {
+        return;
+    }
+    let ask = |answer: &str| {
+        spec(&format!(
+            "it(\"asks\", function()\n    \
+             local player = game:GetService(\"Players\"):GetPlayers()[1]\n    \
+             local remote = Instance.new(\"RemoteFunction\", ReplicatedStorage)\n    \
+             remote.Name = \"Ask\"\n    \
+             local client = Instance.new(\"LocalScript\")\n    \
+             client.Source = [[game.ReplicatedStorage:WaitForChild(\"Ask\").OnClientInvoke = \
+             function() return \"yes\" end]]\n    \
+             client.Parent = player:WaitForChild(\"PlayerGui\")\n    \
+             expect(remote:InvokeClient(player)).toBe(\"{answer}\")\nend)"
+        ))
+    };
+    let project = Project::new("client", &[("src/shared/Ask.spec.luau", &ask("yes"))]);
+    project
+        .evi(&["test", "--player"])
+        .expect(0, &["Tests  1 passed (1)"]);
+    project.write("src/shared/Ask.spec.luau", &ask("no"));
+    project
+        .evi(&["test", "--player"])
+        .expect(1, &["Tests  1 failed (1)", "Received: \"yes\""]);
+}
+
+#[test]
+fn jest_sandbox_works_with_and_without_an_environment() {
+    if !has_rustudio() {
+        return;
+    }
+    let project = Project::sandbox();
+    // As many locals as Luau allows.
+    let mut many: String = (0..200).map(|i| format!("local a{i} = {i}\n")).collect();
+    many.push_str("return { last = a199, script = script, floor = math.floor(1.5) }\n");
+    project.write("src/shared/Many.luau", &many);
+    // Another file, for which Jest has loaded the modules before.
+    project.write(
+        "src/shared/Again.spec.luau",
+        &spec(
+            "it(\"starts over\", function()\n    \
+             expect(require(\"./Counter\").add()).toBe(1)\n    \
+             expect(require(\"./Globals\").loads()).toBe(1)\n    \
+             expect(require(\"./Environment\").caller()).toBe(script)\nend)",
+        ),
+    );
+    let run = project.evi(&["test", "--verbose"]);
+    run.expect(0, &["Tests  11 passed (11)"]);
+    project
+        .evi(&["test", "--coverage", "-t", "mocks|apart|over"])
+        .expect(
+            0,
+            &[
+                "Tests  4 passed | 7 skipped (11)",
+                "Dice.luau",
+                "Globals.luau",
+            ],
+        );
+}
+
+#[test]
 fn runs_that_cannot_finish_say_why() {
     let project = Project::new(
         "stuck",
@@ -765,4 +871,164 @@ fn parallel_workers_merge_results_coverage_and_snapshots() {
     project
         .evi(&["test", "--workers", "2"])
         .expect(0, &["Snapshots  2 passed (2)", "2 workers"]);
+}
+
+#[test]
+fn several_workers_follow_jest_configs() {
+    if !has_rustudio() {
+        return;
+    }
+    let check = spec("it(\"is set up\", function() expect(_G.name).toMatchSnapshot() end)");
+    let project = Project::new(
+        "parallel-configs",
+        &[
+            (
+                "src/shared/ui/jest.config.luau",
+                "return {\n    displayName = \"ui\",\n    testMatch = { \"**/*.check\" },\n    \
+                 setupFiles = { script.Parent.setup },\n}\n",
+            ),
+            (
+                "src/shared/ui/setup.luau",
+                "_G.name = \"set up\"\nreturn nil\n",
+            ),
+            ("src/shared/ui/A.check.luau", &check),
+            ("src/shared/ui/B.check.luau", &check),
+            ("src/shared/ui/C.spec.luau", "error(\"not a test\")\n"),
+            (
+                "src/shared/rules/jest.config.luau",
+                "return { displayName = \"rules\" }\n",
+            ),
+            (
+                "src/shared/rules/D.spec.luau",
+                &spec("it(\"works\", function() expect(_G.name).toBeNil() end)"),
+            ),
+            (
+                "src/shared/rules/E.spec.luau",
+                &spec("it(\"fails\", function() expect(1).toBe(2) end)"),
+            ),
+        ],
+    );
+    let parts = [
+        "[ui] ✓ src/shared/ui/A.check.luau",
+        "[ui] ✓ src/shared/ui/B.check.luau",
+        "[rules] ✓ src/shared/rules/D.spec.luau",
+        "[rules] ❯ src/shared/rules/E.spec.luau",
+        "Test Files  1 failed | 3 passed (4)",
+        "2 workers",
+    ];
+    let first = project.evi(&["test", "-j", "2"]);
+    first.expect(1, &parts).expect(1, &["Snapshots  2 written"]);
+    for name in ["A", "B"] {
+        assert!(
+            project
+                .read(&format!(
+                    "src/shared/ui/__snapshots__/{name}.check.snap.luau"
+                ))
+                .contains("set up")
+        );
+    }
+    let second = project.evi(&["test", "-j", "2", "--ci"]);
+    second.expect(1, &parts).expect(1, &["Snapshots  2 passed"]);
+
+    // Only one worker can count how many tests failed.
+    project.write(
+        "src/shared/rules/jest.config.luau",
+        "return { displayName = \"rules\", bail = 1 }\n",
+    );
+    let run = project.evi(&["test", "-j", "2"]);
+    assert!(!run.text.contains("workers"), "{}", run.text);
+}
+
+#[test]
+fn workers_share_the_time_that_files_take() {
+    if !has_rustudio() {
+        return;
+    }
+    let file = |lines: usize| {
+        spec(&format!(
+            "it(\"runs\", function()\n    \
+             print(script.Name, \"in\", _G.__EVI_TEST_WORKER.index)\nend)\n{}",
+            "-- More to read.\n".repeat(lines)
+        ))
+    };
+    let project = Project::new(
+        "times",
+        &[
+            ("src/shared/A.spec.luau", &file(300)),
+            ("src/shared/B.spec.luau", &file(200)),
+            ("src/shared/C.spec.luau", &file(150)),
+            ("src/shared/D.spec.luau", &file(1)),
+        ],
+    );
+    // By size at first.
+    project.evi(&["test", "-j", "2"]).expect(
+        0,
+        &[
+            "A.spec in 1",
+            "B.spec in 2",
+            "C.spec in 2",
+            "Tests  4 passed (4)",
+        ],
+    );
+    let times = fs::read_dir(project.cache().join("evi/test"))
+        .expect("evi remembers the times")
+        .next()
+        .expect("a file for the project")
+        .expect("entry")
+        .path();
+    let remembered = fs::read_to_string(&times).unwrap();
+    assert!(
+        remembered.contains("src/shared/D.spec.luau"),
+        "{remembered}"
+    );
+
+    // One small file takes the longest. B is new, and C has the most time for its size.
+    fs::write(
+        &times,
+        r#"{ "src/shared/A.spec.luau": 100, "src/shared/C.spec.luau": 200,
+            "src/shared/D.spec.luau": 5000 }"#,
+    )
+    .unwrap();
+    project.evi(&["test", "-j", "2"]).expect(
+        0,
+        &[
+            "D.spec in 1",
+            "A.spec in 2",
+            "C.spec in 2",
+            "Tests  4 passed (4)",
+        ],
+    );
+}
+
+#[test]
+fn a_stuck_worker_does_not_hide_what_the_others_found() {
+    if !has_rustudio() {
+        return;
+    }
+    let project = Project::new(
+        "stuck-worker",
+        &[
+            ("src/shared/Unused.luau", "return {}\n"),
+            (
+                "src/shared/Fails.spec.luau",
+                &spec("it(\"fails\", function() expect(1).toBe(2) end)"),
+            ),
+            (
+                "src/shared/Stuck.spec.luau",
+                &spec("it(\"waits\", function() task.wait(60) end, 60000)"),
+            ),
+        ],
+    );
+    let run = project.evi(&["test", "-j", "2", "--timeout", "3", "--coverage"]);
+    run.expect(
+        1,
+        &[
+            "src/shared/Fails.spec.luau > fails",
+            "Tests  1 failed (1)",
+            "did not finish within 3 seconds",
+            "src/shared/Stuck.spec.luau > waits was still running",
+        ],
+    );
+    // It would miss what the stuck worker ran.
+    assert!(!run.text.contains("Coverage report"), "{}", run.text);
 }

@@ -17,6 +17,7 @@ add_library(evi_luau_lsp STATIC
     "${CMAKE_CURRENT_SOURCE_DIR}/../vendor/luau-lsp/src/AnalyzeCli.cpp"
     "${CMAKE_CURRENT_SOURCE_DIR}/luau_lsp_shim.cpp"
     "${CMAKE_CURRENT_SOURCE_DIR}/luau_coverage.cpp"
+    "${CMAKE_CURRENT_SOURCE_DIR}/luau_globals.cpp"
 )
 
 target_compile_features(evi_luau_lsp PUBLIC cxx_std_17)

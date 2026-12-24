@@ -180,7 +180,10 @@ impl Results {
         merged.files.sort_by(|a, b| {
             let a_rank = order.get(&a.path).copied().unwrap_or(usize::MAX);
             let b_rank = order.get(&b.path).copied().unwrap_or(usize::MAX);
-            a_rank.cmp(&b_rank).then_with(|| a.path.cmp(&b.path))
+            a_rank
+                .cmp(&b_rank)
+                .then_with(|| a.path.cmp(&b.path))
+                .then_with(|| a.project.cmp(&b.project))
         });
         merged
     }

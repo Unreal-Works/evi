@@ -10,7 +10,9 @@ pub mod jest;
 mod output;
 pub mod place;
 mod results;
+mod sandbox;
 pub mod style;
+mod times;
 
 use std::collections::HashMap;
 use std::fs;
@@ -29,13 +31,14 @@ use crate::testing::jest::{Choice, RunnerOptions};
 use crate::testing::output::Timing;
 use crate::testing::place::Place;
 use crate::testing::results::{Report, Results};
+use crate::testing::times::Times;
 use crate::tools::ToolExitError;
 
 const RUNNER: &str = include_str!("runner.luau");
 
-/// Minimum number of test files before automatic sharding spawns extra
+/// Minimum number of test files before evi splits them between several
 /// Rustudio workers. Below this, extra process startup outweighs parallelism.
-const AUTO_SHARD_MIN_FILES: usize = 6;
+const AUTO_MIN_FILES: usize = 6;
 
 /// Target number of test files per worker when choosing worker count automatically.
 const AUTO_FILES_PER_WORKER: usize = 3;
@@ -106,6 +109,7 @@ pub fn run(config: &EviConfig, args: &TestArgs) -> Result<()> {
         })
         .transpose()?;
     let jest = jest::install(&mut place, &choice, &settings.jest_path)?;
+    let mut times = Times::load(settings.coverage.enabled);
     let mut options = RunnerOptions {
         test_name_pattern: args
             .test_name_pattern
@@ -126,6 +130,8 @@ pub fn run(config: &EviConfig, args: &TestArgs) -> Result<()> {
         timeout: settings.timeout,
         script_timeout,
         skip_dependencies: false,
+        times: times.files().clone(),
+        time_per_byte: times.per_byte(&place),
     };
     let support = jest::add_support(
         &mut place,
@@ -134,10 +140,11 @@ pub fn run(config: &EviConfig, args: &TestArgs) -> Result<()> {
         !settings.run_scripts,
         style::Style::stderr().color,
     )?;
-    let shards = if support.has_custom_configs || !support.search_source_hooked {
-        None
+    let workers = if support.can_split {
+        let count = count_test_files(&place, &args.filters, support.has_custom_configs, &times)?;
+        choose_worker_count(count, settings.workers)
     } else {
-        plan_shards(&place, &args.filters, settings.workers)?
+        1
     };
     let file_order: HashMap<String, usize> = place
         .files()
@@ -155,21 +162,26 @@ pub fn run(config: &EviConfig, args: &TestArgs) -> Result<()> {
         side: Side::Server,
         timeout: settings.timeout + script_timeout + TIMEOUT_GRACE,
         render: false,
-        server_only: !settings.run_scripts,
+        server_only: !settings.player.unwrap_or(settings.run_scripts),
         verbose: args.verbose,
     };
-    let workers = shards.as_ref().map_or(1, Vec::len);
-    let results = run_workers(
+    let (results, problems) = run_workers(
         config,
         &run_options,
-        shards.as_deref(),
+        workers,
         &file_order,
         settings.timeout,
         args.verbose,
-    )?;
+    );
     let rustudio = started.elapsed() - build;
 
+    if args.test_name_pattern.is_none() {
+        times.update(&results, &place);
+    }
     save_snapshots(&results, &place)?;
+    if results.files.is_empty() && !problems.is_empty() {
+        bail!("{}", problems.join("\n"));
+    }
     if results.files.is_empty() && args.pass_with_no_tests {
         println!("No tests found");
         return Ok(());
@@ -192,7 +204,13 @@ pub fn run(config: &EviConfig, args: &TestArgs) -> Result<()> {
     output::print(&results, &names, args.verbose, timing);
 
     let mut failed = !results.passed();
-    if let Some(instrumented) = instrumented {
+    // The other workers got through their tests.
+    for problem in &problems {
+        emit_message(Severity::Error, problem);
+        failed = true;
+    }
+    // Without all of the tests, the numbers would be too low.
+    if let Some(instrumented) = instrumented.filter(|_| problems.is_empty()) {
         let coverage = instrumented.finish(&results.coverage);
         let text = coverage::report::write(&coverage, &settings.coverage, &style::Style::stdout())?;
         if !text.is_empty() {
@@ -262,25 +280,21 @@ fn build_place(
     Ok(place)
 }
 
+/// Run the tests, and return the results together with what kept a worker from
+/// having any.
 fn run_workers(
     config: &EviConfig,
     options: &RunOptions,
-    shards: Option<&[Vec<String>]>,
+    workers: usize,
     file_order: &HashMap<String, usize>,
     timeout: f32,
     verbose: bool,
-) -> Result<Results> {
-    let Some(shards) = shards else {
-        let run = rustudio::run_source(&config.rustudio, options, RUNNER)?;
-        return finish_worker(run, timeout, verbose);
-    };
-
-    tracing::debug!(workers = shards.len(), "running test shards in parallel");
+) -> (Results, Vec<String>) {
+    tracing::debug!(workers, "running tests");
     let runs: Vec<Result<ScriptRun>> = thread::scope(|scope| {
-        let handles: Vec<_> = shards
-            .iter()
-            .map(|shard| {
-                let source = shard_runner(shard);
+        let handles: Vec<_> = (1..=workers)
+            .map(|index| {
+                let source = worker_source(index, workers);
                 scope.spawn(move || rustudio::run_source(&config.rustudio, options, &source))
             })
             .collect();
@@ -295,21 +309,28 @@ fn run_workers(
     });
 
     let mut parts = Vec::with_capacity(runs.len());
-    let mut first_error = None;
+    let mut problems = Vec::new();
     for run in runs {
         match run.and_then(|run| finish_worker(run, timeout, verbose)) {
             Ok(results) => parts.push(results),
             Err(err) => {
-                if first_error.is_none() {
-                    first_error = Some(err);
+                // Workers tend to have the same problem.
+                let problem = format!("{err:#}");
+                if !problems.contains(&problem) {
+                    problems.push(problem);
                 }
             }
         }
     }
-    if let Some(err) = first_error {
-        return Err(err);
+    (Results::merge(parts, file_order), problems)
+}
+
+/// The runner for one of several workers. Errors in it keep their line numbers.
+fn worker_source(index: usize, workers: usize) -> String {
+    if workers == 1 {
+        return RUNNER.to_string();
     }
-    Ok(Results::merge(parts, file_order))
+    format!("_G.__EVI_TEST_WORKER = {{ index = {index}, count = {workers} }} {RUNNER}")
 }
 
 fn finish_worker(mut run: ScriptRun, timeout: f32, verbose: bool) -> Result<Results> {
@@ -335,112 +356,63 @@ fn finish_worker(mut run: ScriptRun, timeout: f32, verbose: bool) -> Result<Resu
     }
 }
 
-fn shard_runner(shard: &[String]) -> String {
-    let mut out = String::from("_G.__EVI_TEST_SHARD = {");
-    for path in shard {
-        let escaped = serde_json::to_string(path).expect("path serializes as JSON string");
-        out.push('[');
-        out.push_str(&escaped);
-        out.push_str("]=true,");
+/// `files` is how many test files there seem to be, or `None` if only Jest can
+/// tell.
+fn choose_worker_count(files: Option<usize>, requested: Option<usize>) -> usize {
+    match (files, requested) {
+        (Some(files), Some(requested)) => requested.min(files).max(1),
+        (None, Some(requested)) => requested,
+        (None, None) => 1,
+        (Some(files), None) if files < AUTO_MIN_FILES => 1,
+        (Some(files), None) => thread::available_parallelism()
+            .map_or(1, |count| count.get())
+            .min(AUTO_MAX_WORKERS)
+            .min(files.div_ceil(AUTO_FILES_PER_WORKER)),
     }
-    out.push_str("}\n");
-    out.push_str(RUNNER);
-    out
 }
 
-/// Split default-config test files across workers balanced by file size.
-/// Returns `None` when a single worker should run everything.
-fn plan_shards(
+/// How many test files there are, to choose the number of workers. Which files
+/// those are is up to Jest. Returns `None` if a filter is a regex pattern
+/// rather than an existing file or directory, since Jest evaluates those.
+fn count_test_files(
     place: &Place,
     filters: &[String],
-    requested_workers: Option<usize>,
-) -> Result<Option<Vec<Vec<String>>>> {
-    if requested_workers == Some(1) {
-        return Ok(None);
-    }
-    let Some(candidates) = candidate_test_files(place, filters)? else {
-        return Ok(None);
-    };
-    let workers = choose_worker_count(candidates.len(), requested_workers);
-    if workers <= 1 {
-        return Ok(None);
-    }
-    Ok(Some(balance_shards(candidates, workers)))
-}
-
-fn choose_worker_count(file_count: usize, requested_workers: Option<usize>) -> usize {
-    if file_count <= 1 {
-        return 1;
-    }
-    if let Some(requested) = requested_workers {
-        return requested.min(file_count).max(1);
-    }
-    if file_count < AUTO_SHARD_MIN_FILES {
-        return 1;
-    }
-    let available = thread::available_parallelism()
-        .map_or(1, |count| count.get())
-        .min(AUTO_MAX_WORKERS);
-    file_count
-        .div_ceil(AUTO_FILES_PER_WORKER)
-        .min(available)
-        .max(1)
-}
-
-/// Assign heavier test files first to whichever shard currently holds the
-/// fewest bytes, keeping workers balanced.
-fn balance_shards(mut files: Vec<(String, usize)>, workers: usize) -> Vec<Vec<String>> {
-    files.sort_by(|a, b| b.1.cmp(&a.1).then_with(|| a.0.cmp(&b.0)));
-    let mut loads = vec![0usize; workers];
-    let mut shards: Vec<Vec<String>> = vec![Vec::new(); workers];
-    for (path, size) in files {
-        let index = (0..workers)
-            .min_by_key(|&i| (loads[i], shards[i].len()))
-            .expect("workers >= 1");
-        loads[index] += size.max(1);
-        shards[index].push(path);
-    }
-    shards.retain(|shard| !shard.is_empty());
-    shards
-}
-
-/// Find candidate test files when using Jest's default matching rules.
-/// Returns `None` if a CLI filter is a regex pattern rather than an existing
-/// file or directory, since Jest evaluates arbitrary patterns itself.
-fn candidate_test_files(place: &Place, filters: &[String]) -> Result<Option<Vec<(String, usize)>>> {
+    custom_configs: bool,
+    times: &Times,
+) -> Result<Option<usize>> {
     enum PathFilter {
         All,
         File(String),
         Dir(String),
     }
 
-    let path_filters = if filters.is_empty() {
-        Vec::new()
-    } else {
-        let mut parsed = Vec::with_capacity(filters.len());
-        let cwd = std::env::current_dir().and_then(|dir| dir.canonicalize())?;
-        for filter in filters {
-            let path = Path::new(filter);
-            if !path.exists() {
-                return Ok(None);
-            }
-            let short = place::short_path(path, &cwd);
-            if short.is_empty() {
-                parsed.push(PathFilter::All);
-            } else if path.is_dir() {
-                parsed.push(PathFilter::Dir(format!("{short}/")));
-            } else {
-                parsed.push(PathFilter::File(short));
-            }
+    let cwd = std::env::current_dir().and_then(|dir| dir.canonicalize())?;
+    let mut path_filters = Vec::with_capacity(filters.len());
+    for filter in filters {
+        let path = Path::new(filter);
+        if !path.exists() {
+            return Ok(None);
         }
-        parsed
-    };
+        let short = place::short_path(path, &cwd);
+        path_filters.push(if short.is_empty() {
+            PathFilter::All
+        } else if path.is_dir() {
+            PathFilter::Dir(format!("{short}/"))
+        } else {
+            PathFilter::File(short)
+        });
+    }
 
-    let candidates = place
+    // A jest.config can look for other files. The last run shows which.
+    let by_times = custom_configs && !times.files().is_empty();
+    let count = place
         .files()
         .filter(|(path, id)| {
-            let instance = place.get(*id);
-            instance.class.as_str() == "ModuleScript" && is_default_test_file(path)
+            if by_times {
+                times.files().contains_key(*path)
+            } else {
+                place.get(*id).class.as_str() == "ModuleScript" && is_default_test_file(path)
+            }
         })
         .filter(|(path, _)| {
             path_filters.is_empty()
@@ -450,9 +422,9 @@ fn candidate_test_files(place: &Place, filters: &[String]) -> Result<Option<Vec<
                     PathFilter::Dir(prefix) => path.starts_with(prefix),
                 })
         })
-        .map(|(path, id)| (path.to_string(), place::source(place.get(id)).len()))
-        .collect();
-    Ok(Some(candidates))
+        .count();
+    // The first run with a jest.config may have more than it looks like.
+    Ok((!custom_configs || by_times || count > 0).then_some(count))
 }
 
 /// Whether `path` matches Jest Roblox's default test discovery patterns
@@ -564,28 +536,15 @@ mod tests {
     }
 
     #[test]
-    fn balance_shards_spreads_heavier_files_evenly() {
-        let shards = balance_shards(
-            vec![
-                ("a.spec.luau".into(), 100),
-                ("b.spec.luau".into(), 1000),
-                ("c.spec.luau".into(), 500),
-                ("d.spec.luau".into(), 600),
-            ],
-            2,
-        );
-        assert_eq!(shards.len(), 2);
-        // 1000 + 100 = 1100 vs 600 + 500 = 1100.
-        assert_eq!(shards[0], ["b.spec.luau", "a.spec.luau"]);
-        assert_eq!(shards[1], ["d.spec.luau", "c.spec.luau"]);
-    }
-
-    #[test]
     fn worker_count_respects_explicit_override_and_auto_threshold() {
-        assert_eq!(choose_worker_count(1, Some(4)), 1);
-        assert_eq!(choose_worker_count(3, Some(4)), 3);
-        assert_eq!(choose_worker_count(3, Some(2)), 2);
-        assert_eq!(choose_worker_count(3, None), 1);
-        assert_eq!(choose_worker_count(5, None), 1);
+        assert_eq!(choose_worker_count(Some(1), Some(4)), 1);
+        assert_eq!(choose_worker_count(Some(3), Some(4)), 3);
+        assert_eq!(choose_worker_count(Some(3), Some(2)), 2);
+        assert_eq!(choose_worker_count(Some(0), Some(2)), 1);
+        assert_eq!(choose_worker_count(Some(3), None), 1);
+        assert_eq!(choose_worker_count(Some(5), None), 1);
+        // Jest decides, so there could be any number of them.
+        assert_eq!(choose_worker_count(None, None), 1);
+        assert_eq!(choose_worker_count(None, Some(2)), 2);
     }
 }
