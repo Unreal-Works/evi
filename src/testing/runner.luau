@@ -52,18 +52,76 @@ if extraModules then
 	end
 end
 
-local shard: { [string]: boolean }? = _G.__EVI_TEST_SHARD
 _G.__EVI_TEST_SEARCH_FILES = function(context: any)
 	local rootDir = context.config.rootDir
 	local allUnderGame = rootDir == game
 	local out = {}
 	for _, entry in searchModules do
-		if (not shard or shard[entry.path]) and (allUnderGame or entry.script:IsDescendantOf(rootDir)) then
+		if allUnderGame or entry.script:IsDescendantOf(rootDir) then
 			table.insert(out, entry)
 		end
 	end
 	return out
 end
+
+-- Which of several workers this is, if there are more.
+local worker: { index: number, count: number }? = _G.__EVI_TEST_WORKER
+
+-- Every worker finds all test files, and then keeps its own share of them. The
+-- shares fit together, because all workers split the same list the same way:
+-- the longest file first, each to whoever has the least to do.
+_G.__EVI_TEST_SHARE = function(tests: { { path: string, script: ModuleScript } })
+	if not worker then
+		return tests
+	end
+	local costs, order = {}, {}
+	for index, test in tests do
+		costs[index] = math.max(1, options.times[test.path] or #test.script.Source * options.timePerByte)
+		order[index] = index
+	end
+	table.sort(order, function(a, b)
+		if costs[a] ~= costs[b] then
+			return costs[a] > costs[b]
+		elseif tests[a].path ~= tests[b].path then
+			return tests[a].path < tests[b].path
+		end
+		return a < b
+	end)
+	local loads = table.create(worker.count, 0)
+	local mine = {}
+	for _, index in order do
+		local lightest = 1
+		for other, load in loads do
+			if load < loads[lightest] then
+				lightest = other
+			end
+		end
+		loads[lightest] += costs[index]
+		mine[index] = lightest == worker.index
+	end
+	local share = {}
+	for index, test in tests do
+		if mine[index] then
+			table.insert(share, test)
+		end
+	end
+	return share
+end
+
+-- Read by Jest's runtime, see sandbox.luau.
+local locals: { [ModuleScript]: { length: number, line: number, names: { string } } } = {}
+for _, entry in support.Locals:GetChildren() do
+	local parts = string.split(entry.Name, " ")
+	if entry.Value then
+		locals[entry.Value] = {
+			length = tonumber(parts[1]) :: number,
+			line = tonumber(parts[2]) :: number,
+			names = table.move(parts, 3, #parts, 1, {}),
+		}
+	end
+end
+-- selene: allow(global_usage)
+_G.__EVI_TEST_LOCALS = locals
 
 -- Jest joins the path's directories with backslashes and names snapshot files
 -- `.snap.lua`. Keep a file that already has that name and use `.snap.luau` for
@@ -382,7 +440,7 @@ local function toValidUtf8(value: any): any
 	return value
 end
 
-task.delay(options.timeout, function()
+local timeout = task.delay(options.timeout, function()
 	StudioTestService:EndTest(HttpService:JSONEncode(toValidUtf8({ timedOut = running })))
 end)
 
@@ -392,4 +450,8 @@ local encoded, json = pcall(HttpService.JSONEncode, HttpService, report)
 if not encoded then
 	json = HttpService:JSONEncode(toValidUtf8(report))
 end
+task.cancel(timeout)
 StudioTestService:EndTest(json)
+-- Rustudio doesn't stop right away, and when a script ends the run twice, the last
+-- value can win. evi does so for a script that returns, so this one never does.
+coroutine.yield()

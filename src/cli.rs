@@ -320,6 +320,14 @@ pub enum Command {
         #[arg(long)]
         run_scripts: bool,
 
+        /// Have a player in the game. Defaults to true with --run-scripts.
+        #[arg(long, conflicts_with = "no_player")]
+        player: bool,
+
+        /// Start only a server, without a player.
+        #[arg(long)]
+        no_player: bool,
+
         /// Path to the project file.
         #[arg(long, short)]
         project: Option<PathBuf>,

@@ -4,7 +4,7 @@
 //! writes to a temporary file, so neither the project nor a normal build ever
 //! holds Jest because of it.
 
-use std::collections::HashSet;
+use std::collections::{BTreeMap, HashSet};
 use std::path::{Path, PathBuf};
 
 use anyhow::{Context, Result, bail};
@@ -14,6 +14,7 @@ use serde::Serialize;
 
 use crate::diagnostics::{Severity, emit_message};
 use crate::testing::place::{self, Place};
+use crate::testing::sandbox;
 use crate::tools::luau_lsp::write_shared;
 
 /// Jest Roblox and its dependencies. vendor/jest-roblox/README.md says how the
@@ -100,6 +101,10 @@ pub struct RunnerOptions {
     /// Skip `_Index/`, `node_modules/` and `__snapshots__/` in fast test discovery
     /// when the default Jest config is active.
     pub skip_dependencies: bool,
+    /// Milliseconds that test files take, by path, to split them between workers.
+    pub times: BTreeMap<String, f64>,
+    /// Milliseconds to expect for each byte of a test file without a time.
+    pub time_per_byte: f64,
 }
 
 /// What `add_support` prepared in the place.
@@ -107,8 +112,8 @@ pub struct RunnerOptions {
 pub struct SupportInfo {
     /// True when the project has at least one `jest.config` ModuleScript.
     pub has_custom_configs: bool,
-    /// True when `SearchSource` was hooked so workers can filter by shard.
-    pub search_source_hooked: bool,
+    /// True when several workers can each run a share of the test files.
+    pub can_split: bool,
 }
 
 /// Make sure the place holds a Jest, and return its `Jest` module.
@@ -259,6 +264,10 @@ pub fn add_support(
         })
         .collect();
     let has_custom_configs = !configs.is_empty();
+    // Workers don't know how many tests failed in the others.
+    let bails = configs
+        .iter()
+        .any(|id| place::source(place.get(*id)).contains("bail"));
     options.skip_dependencies = !has_custom_configs;
 
     let files: Vec<(String, Ref)> = place
@@ -326,6 +335,7 @@ pub fn add_support(
                 ),
         );
     }
+    let support = support.with_child(sandbox::describe(place));
     place.dom.insert(server_storage, support);
 
     // Jest compiles every module it loads itself, to give it a fresh copy per
@@ -334,13 +344,13 @@ pub fn add_support(
     place.set_property(server_script_service, "LoadStringEnabled", true);
     Ok(SupportInfo {
         has_custom_configs,
-        search_source_hooked: patch.search_source_hooked,
+        can_split: patch.splits_tests && !bails,
     })
 }
 
 struct PatchSummary {
     service_lookups: usize,
-    search_source_hooked: bool,
+    splits_tests: bool,
     extra_modules: Vec<Ref>,
 }
 
@@ -352,7 +362,7 @@ fn patch_place_dom(
     enable_color_output: bool,
 ) -> PatchSummary {
     let mut service_lookups = 0;
-    let mut search_source_hooked = false;
+    let mut splits_tests = false;
     let mut scripts_to_disable: Vec<Ref> = Vec::new();
     let mut source_updates: Vec<(Ref, String)> = Vec::new();
     let mut extra_modules: Vec<Ref> = Vec::new();
@@ -384,9 +394,10 @@ fn patch_place_dom(
                 } else if name == "utils" && source.contains("exports.callAsyncCircusFn = ") {
                     source_updates.push((id, wrap_call_async_circus(source)));
                 } else if name == "SearchSource" && source.contains("local function getAllFiles(") {
-                    let (patched, hooked) = patch_search_source(source);
-                    search_source_hooked |= hooked;
-                    source_updates.push((id, patched));
+                    source_updates.push((id, patch_search_source(source)));
+                } else if name == "runJest" && source.contains(ALL_TESTS_FOUND) {
+                    splits_tests = true;
+                    source_updates.push((id, split_tests(source)));
                 } else if source.contains("function Runtime_private:requireInternalModule") {
                     source_updates.push((id, wrap_jest_runtime(source)));
                 } else if source.contains("function resolveInstancePath(") {
@@ -411,7 +422,7 @@ fn patch_place_dom(
 
     PatchSummary {
         service_lookups,
-        search_source_hooked,
+        splits_tests,
         extra_modules,
     }
 }
@@ -479,7 +490,7 @@ fn wrap_call_async_circus(source: &str) -> String {
 /// Bypass `game:GetDescendants()` in SearchSource, precompile
 /// `testPathIgnorePatterns` regexes once instead of on every file, and
 /// short-circuit non-matching paths before running remaining matchers.
-fn patch_search_source(source: &str) -> (String, bool) {
+fn patch_search_source(source: &str) -> String {
     const GET_DESCENDANTS: &str = "local descendants = context.config.rootDir:GetDescendants()";
     const FAST_FILES: &str = "local fast = _G.__EVI_TEST_SEARCH_FILES\n\
          \tif fast then\n\
@@ -522,12 +533,23 @@ fn patch_search_source(source: &str) -> (String, bool) {
     const FILTER_ELSE: &str = "\t\t\telse\n\t\t\t\tfilterResult = false\n\t\t\tend";
     const FILTER_BREAK: &str = "\t\t\telse\n\t\t\t\tfilterResult = false\n\t\t\t\tbreak\n\t\t\tend";
 
-    let hooked = source.contains(GET_DESCENDANTS);
-    let patched = source
+    source
         .replacen(GET_DESCENDANTS, FAST_FILES, 1)
         .replacen(IGNORE_ORIGINAL, IGNORE_PRECOMPILED, 1)
-        .replacen(FILTER_ELSE, FILTER_BREAK, 1);
-    (patched, hooked)
+        .replacen(FILTER_ELSE, FILTER_BREAK, 1)
+}
+
+/// Where Jest has found the test files of every project.
+const ALL_TESTS_FOUND: &str = "local hasTests = #allTests > 0";
+
+/// Leave the worker only its share of the test files. That can be none, which Jest
+/// doesn't have to mention.
+fn split_tests(source: &str) -> String {
+    source.replacen(
+        ALL_TESTS_FOUND,
+        "allTests = _G.__EVI_TEST_SHARE(allTests) local hasTests = true",
+        1,
+    )
 }
 
 /// Share stateless internal Jest packages via native `require` instead of
@@ -535,6 +557,8 @@ fn patch_search_source(source: &str) -> (String, bool) {
 /// every test file. Stateful packages (JestCircus, Expect, JestSnapshot,
 /// JestGlobals) stay isolated per file.
 fn wrap_jest_runtime(source: &str) -> String {
+    let patched = sandbox::patch_runtime(source);
+    let source = patched.as_deref().unwrap_or(source);
     format!(
         "local Runtime = (function()\n{source}\nend)()\n\
          {RUNTIME_INTERNAL_WRAPPER}"
@@ -916,7 +940,7 @@ mod tests {
         let mut options = RunnerOptions::default();
         let info = add_support(&mut place, jest, &mut options, true, true).expect("add support");
         assert!(!info.has_custom_configs);
-        assert!(info.search_source_hooked);
+        assert!(info.can_split);
         assert!(options.skip_dependencies);
 
         let search_source = place
@@ -937,6 +961,12 @@ mod tests {
         let runtime = place
             .find("ReplicatedStorage.Jest._Index.JestRuntime")
             .expect("JestRuntime");
-        assert!(place::source(place.get(runtime)).contains("originalRequireInternal"));
+        let source = place::source(place.get(runtime));
+        assert!(source.contains("originalRequireInternal"));
+        assert!(source.contains("__evi_sandbox.load"));
+        let locals = place
+            .find("ServerStorage.EviTest.Locals")
+            .expect("modules for the sandbox");
+        assert!(place.get(locals).children().len() > 100);
     }
 }

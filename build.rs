@@ -4,6 +4,7 @@ fn main() {
     println!("cargo:rerun-if-changed=native/CMakeLists.txt");
     println!("cargo:rerun-if-changed=native/luau_lsp_shim.cpp");
     println!("cargo:rerun-if-changed=native/luau_coverage.cpp");
+    println!("cargo:rerun-if-changed=native/luau_globals.cpp");
     println!("cargo:rerun-if-changed=vendor/luau-lsp/CMakeLists.txt");
     println!("cargo:rerun-if-changed=vendor/luau-lsp/src/main.cpp");
     println!("cargo:rerun-if-changed=vendor/luau-lsp/src/AnalyzeCli.cpp");

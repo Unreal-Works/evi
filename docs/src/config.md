@@ -369,6 +369,9 @@ script_timeout = 30
 # Also run the game's own scripts
 run_scripts = false
 
+# Have a player in the game (unset, there is one with run_scripts)
+# player = true
+
 # Number of Rustudio workers to run in parallel (unset chooses automatically)
 # workers = 4
 

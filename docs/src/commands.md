@@ -64,13 +64,16 @@ paths. See [Test](test.md).
 - `--coverage-reporters <REPORTERS>`: `text`, `text-summary`, `lcov`, `json` or
   `json-summary`, separated by commas.
 - `--jest <JEST>`: use [another Jest](test.md#another-jest).
-- `--run-scripts`: run the game's own scripts too.
+- `--run-scripts`: run the game's own scripts too, with a player.
+- `--player`: have a player in the game, whatever `evi.toml` says.
+- `--no-player`: don't have one.
 - `-p`, `--project <FILE>`: the project file.
 - `--timeout <SECONDS>`: stop after this long, instead of `test.timeout`.
 - `--script-timeout <SECONDS>`: stop a test that goes this long without a yield, instead of
   `test.script_timeout`.
-- `-j`, `--workers <COUNT>`: number of Rustudio workers to run in parallel. Defaults to
-  automatic sharding for larger suites.
+- `-j`, `--workers <COUNT>`: number of
+  [Rustudio workers](test.md#parallel-workers) to run in parallel. By default, larger
+  suites get several.
 
 ## evi check
 

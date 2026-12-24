@@ -249,6 +249,8 @@ pub struct TestConfig {
     pub script_timeout: f32,
     /// Let the game's own scripts run alongside the tests.
     pub run_scripts: bool,
+    /// Have a player in the game. When unset, there is one with `run_scripts`.
+    pub player: Option<bool>,
     /// Number of Rustudio workers to run in parallel. Leave unset to choose automatically.
     pub workers: Option<usize>,
     /// Which code the tests run.
@@ -263,6 +265,7 @@ impl Default for TestConfig {
             timeout: 60.0,
             script_timeout: 30.0,
             run_scripts: false,
+            player: None,
             workers: None,
             coverage: CoverageConfig::default(),
         }
@@ -984,6 +987,7 @@ mod tests {
         assert_eq!(parsed.test.jest_path, ["ReplicatedStorage", "Jest"]);
         assert_eq!(parsed.test.timeout, 60.0);
         assert_eq!(parsed.test.script_timeout, 30.0);
+        assert_eq!(parsed.test.player, None);
         assert_eq!(
             parsed.test.coverage.reporters,
             [CoverageReporter::Text, CoverageReporter::Lcov]

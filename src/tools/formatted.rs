@@ -7,10 +7,9 @@ use std::fs;
 use std::path::{Path, PathBuf};
 use std::time::UNIX_EPOCH;
 
-use anyhow::{Context, Result};
 use stylua_lib::Config;
 
-use crate::launch;
+use crate::cache;
 
 /// The formatted files of one project.
 ///
@@ -29,12 +28,10 @@ impl Formatted {
     /// What is known about the project in the current directory. Without a
     /// readable cache, that is nothing.
     pub fn load(config: &Config) -> Self {
-        let project = env::current_dir().unwrap_or_default();
-        let name = blake3_legacy::hash(project.to_string_lossy().as_bytes()).to_hex();
-        let path = launch::cache_dir()
-            .join("fmt")
-            .join(format!("{}.json", &name[..32]));
-        Self::at(path, &format!("{} {config:?}", this_evi()))
+        Self::at(
+            cache::project_file("fmt"),
+            &format!("{} {config:?}", this_evi()),
+        )
     }
 
     fn at(path: PathBuf, fingerprint: &str) -> Self {
@@ -42,10 +39,7 @@ impl Formatted {
         base.update(fingerprint.as_bytes());
         // Can't be in the fingerprint, so it can't run into the contents.
         base.update(&[0]);
-        let entries = fs::read(&path)
-            .ok()
-            .and_then(|raw| serde_json::from_slice(&raw).ok())
-            .unwrap_or_default();
+        let entries = cache::read(&path);
         Self {
             path,
             base,
@@ -81,24 +75,9 @@ impl Formatted {
             return;
         }
         self.entries.retain(|file, _| Path::new(file).exists());
-        if let Err(err) = self.write() {
+        if let Err(err) = cache::write(&self.path, &self.entries) {
             tracing::debug!("couldn't remember the formatted files: {err:#}");
         }
-    }
-
-    fn write(&self) -> Result<()> {
-        let dir = self.path.parent().context("the cache has no folder")?;
-        fs::create_dir_all(dir)?;
-        // Another evi could be reading it.
-        let partial = self
-            .path
-            .with_extension(format!("{}.partial", std::process::id()));
-        fs::write(&partial, serde_json::to_vec(&self.entries)?)
-            .and_then(|()| fs::rename(&partial, &self.path))
-            .inspect_err(|_| {
-                let _ = fs::remove_file(&partial);
-            })
-            .with_context(|| format!("failed to write {}", self.path.display()))
     }
 }
 

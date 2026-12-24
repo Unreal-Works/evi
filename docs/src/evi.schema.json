@@ -1151,6 +1151,10 @@
           "minItems": 2,
           "type": "array"
         },
+        "player": {
+          "description": "Have a player in the game. When unset, there is one with `run_scripts`.",
+          "type": "boolean"
+        },
         "run_scripts": {
           "default": false,
           "description": "Let the game's own scripts run alongside the tests.",

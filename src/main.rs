@@ -1,5 +1,6 @@
 mod aliases;
 mod assets;
+mod cache;
 mod cli;
 mod commands;
 mod config;
@@ -142,6 +143,8 @@ async fn run(cli: Cli) -> Result<()> {
             pass_with_no_tests,
             jest,
             run_scripts,
+            player,
+            no_player,
             project,
             timeout,
             script_timeout,
@@ -160,6 +163,9 @@ async fn run(cli: Cli) -> Result<()> {
                 settings.jest = jest;
             }
             settings.run_scripts |= run_scripts;
+            if player || no_player {
+                settings.player = Some(player);
+            }
             settings.timeout = timeout.unwrap_or(settings.timeout);
             settings.script_timeout = script_timeout.unwrap_or(settings.script_timeout);
             if workers.is_some() {

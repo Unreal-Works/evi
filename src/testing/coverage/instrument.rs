@@ -320,7 +320,7 @@ fn quote(text: &str) -> String {
 
 /// How many lines the `--!strict` style directives at the top take up. They
 /// only count as directives while no code comes before them.
-fn header_lines(lines: &[&str]) -> usize {
+pub fn header_lines(lines: &[&str]) -> usize {
     let mut header = 0;
     let mut closer: Option<String> = None;
     for (number, line) in lines.iter().enumerate() {
