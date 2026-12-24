@@ -183,8 +183,7 @@ fn accepts_the_old_check_setting() {
 
 /// Uses what the types of the bundled Jest offer.
 const USES_JEST: &str = r#"--!strict
-local ReplicatedStorage = game:GetService("ReplicatedStorage")
-local JestGlobals = require(ReplicatedStorage.Jest.JestGlobals)
+local JestGlobals = require("@JestGlobals")
 
 local describe = JestGlobals.describe
 local expect = JestGlobals.expect
@@ -247,4 +246,29 @@ fn both_type_solvers_understand_the_bundled_jest() {
             fails(&project, &["analyze"], "Count.spec.luau");
         }
     }
+}
+
+#[test]
+fn the_projects_own_jest_globals_win() {
+    let project = project();
+    let config = project.read("evi.toml");
+    project.write(
+        "src/shared/Count.spec.luau",
+        "--!strict\nlocal own: \"alias\" | \"package\" = require(\"@JestGlobals\")\nreturn own\n",
+    );
+    fails(&project, &["analyze"], "Count.spec.luau");
+
+    project.write(
+        "DevPackages/JestGlobals.lua",
+        "return \"package\" :: \"package\"\n",
+    );
+    passes(&project, &["analyze"]);
+    fs::remove_dir_all(project.path("DevPackages")).expect("remove package");
+
+    project.write("lib/Own.luau", "return \"alias\" :: \"alias\"\n");
+    project.write(
+        "evi.toml",
+        format!("{config}\n[aliases]\njestglobals = \"lib/Own\"\n"),
+    );
+    passes(&project, &["analyze"]);
 }

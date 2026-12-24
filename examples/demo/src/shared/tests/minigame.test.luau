@@ -1,6 +1,4 @@
-local ReplicatedStorage = game:GetService("ReplicatedStorage")
-
-local JestGlobals = require(ReplicatedStorage.Jest.JestGlobals)
+local JestGlobals = require("@JestGlobals")
 local fishes = require("@shared/fishes")
 local minigame = require("@shared/minigame")
 local polyfills = require("@shared/utils/polyfills")

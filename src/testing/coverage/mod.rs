@@ -142,7 +142,7 @@ fn stem(path: &str) -> &str {
 }
 
 /// Whether a file holds tests or belongs to them.
-pub fn is_test(path: &str) -> bool {
+fn is_test(path: &str) -> bool {
     let stem = stem(path);
     [".spec", ".test", ".snap"]
         .iter()

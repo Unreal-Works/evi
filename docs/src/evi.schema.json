@@ -1144,7 +1144,7 @@
             "ReplicatedStorage",
             "Jest"
           ],
-          "description": "Where in the DataModel evi puts the bundled Jest (or a file passed to `jest`). The first entry is a Roblox service and the last is the folder holding `JestGlobals`.",
+          "description": "Where in the DataModel evi puts the bundled Jest (or a file passed to `jest`). The first entry is a Roblox service and the last is the name of its folder. Tests require `@JestGlobals` wherever it is.",
           "items": {
             "type": "string"
           },

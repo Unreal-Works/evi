@@ -4,6 +4,7 @@ use std::hash::{DefaultHasher, Hash, Hasher};
 use std::os::raw::{c_char, c_int};
 use std::path::{Path, PathBuf};
 use std::sync::Mutex;
+use std::sync::atomic::{AtomicUsize, Ordering};
 
 use anyhow::{Context, Result};
 use serde_json::json;
@@ -523,16 +524,26 @@ pub fn resolved_base_luaurc(
     contents.hash(&mut hasher);
     let dir = std::env::temp_dir().join("evi-luaurc");
     let path = dir.join(format!("{:016x}.luaurc", hasher.finish()));
-    if fs::read_to_string(&path).is_ok_and(|current| current == contents) {
-        return Ok(Some(path));
+    write_shared(&path, &contents)?;
+    Ok(Some(path))
+}
+
+/// Write a temporary file that other evis use as well, unless it is there already.
+pub fn write_shared(path: &Path, contents: &str) -> Result<()> {
+    static COUNT: AtomicUsize = AtomicUsize::new(0);
+
+    if fs::read_to_string(path).is_ok_and(|current| current == contents) {
+        return Ok(());
+    }
+    if let Some(dir) = path.parent() {
+        fs::create_dir_all(dir).with_context(|| format!("failed to create {}", dir.display()))?;
     }
     // Another evi may be reading the file, so it has to be complete at once.
-    fs::create_dir_all(&dir).with_context(|| format!("failed to create {}", dir.display()))?;
-    let partial = path.with_extension(format!("{}.tmp", std::process::id()));
+    let count = COUNT.fetch_add(1, Ordering::Relaxed);
+    let partial = path.with_extension(format!("{}-{count}.tmp", std::process::id()));
     fs::write(&partial, contents)
-        .and_then(|()| fs::rename(&partial, &path))
-        .with_context(|| format!("failed to write {}", path.display()))?;
-    Ok(Some(path))
+        .and_then(|()| fs::rename(&partial, path))
+        .with_context(|| format!("failed to write {}", path.display()))
 }
 
 pub fn has_flag(args: &[String], name: &str) -> bool {
@@ -815,12 +826,14 @@ mod tests {
         let root = std::env::temp_dir().join("evi-luaurc-project");
         let src_dirs = vec![PathBuf::from("src")];
         let mut config = AnalyzeConfig::default();
+        let types = crate::testing::jest::types_file().unwrap();
+        let jest = types.display().to_string().replace('\\', "/");
         let path = resolved_base_luaurc(&config, &root, &src_dirs)
             .unwrap()
             .unwrap();
         assert_eq!(
             fs::read_to_string(&path).unwrap(),
-            "{\"languageMode\":\"strict\"}"
+            json!({ "languageMode": "strict", "aliases": { "JestGlobals": jest } }).to_string()
         );
         assert_eq!(
             resolved_base_luaurc(&config, Path::new("elsewhere"), &src_dirs).unwrap(),
@@ -843,7 +856,7 @@ mod tests {
                 "lint": { "LocalUnused": false },
                 "lintErrors": true,
                 "globals": ["shared2"],
-                "aliases": { "lib": lib.replace('\\', "/"), "game": "@other" },
+                "aliases": { "lib": lib.replace('\\', "/"), "game": "@other", "JestGlobals": jest },
             })
         );
     }

@@ -239,8 +239,8 @@ pub struct TestConfig {
     /// directory to put in the place instead of the bundled Jest.
     pub jest: Option<String>,
     /// Where in the DataModel evi puts the bundled Jest (or a file passed to
-    /// `jest`). The first entry is a Roblox service and the last is the folder
-    /// holding `JestGlobals`.
+    /// `jest`). The first entry is a Roblox service and the last is the name of
+    /// its folder. Tests require `@JestGlobals` wherever it is.
     #[schemars(length(min = 2))]
     pub jest_path: Vec<String>,
     /// Seconds of Play before the run is stopped.

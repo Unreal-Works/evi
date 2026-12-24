@@ -139,7 +139,7 @@ fn has_rustudio() -> bool {
 fn spec(body: &str) -> String {
     format!(
         "local ReplicatedStorage = game:GetService(\"ReplicatedStorage\")\n\
-         local JestGlobals = require(ReplicatedStorage.Jest.JestGlobals)\n\
+         local JestGlobals = require(\"@JestGlobals\")\n\
          local describe, it, expect = JestGlobals.describe, JestGlobals.it, JestGlobals.expect\n\
          {body}\n"
     )
@@ -317,8 +317,7 @@ fn a_jest_in_the_project_or_a_model_replaces_the_bundled_one() {
         &[(
             "src/shared/Where.spec.luau",
             "local ReplicatedStorage = game:GetService(\"ReplicatedStorage\")\n\
-             local folder = ReplicatedStorage:FindFirstChild(\"DevPackages\") or ReplicatedStorage\n\
-             local JestGlobals = require(folder.Jest.JestGlobals)\n\
+             local JestGlobals = require(\"@JestGlobals\")\n\
              JestGlobals.it(\"runs\", function()\n    \
              print(\"own copy:\", ReplicatedStorage:FindFirstChild(\"DevPackages\") ~= nil)\n    \
              print(\"injected copy:\", ReplicatedStorage:FindFirstChild(\"Jest\") ~= nil)\nend)\n",
@@ -656,6 +655,48 @@ fn tests_resolve_folder_and_package_aliases() {
             "ServerScriptService": { "Server": { "$path": "src/server" } } } }"#,
     );
     project.evi(&["test"]).expect(0, &["Tests  1 passed (1)"]);
+}
+
+#[test]
+fn the_projects_own_jest_globals_win() {
+    if !has_rustudio() {
+        return;
+    }
+    let project = Project::new(
+        "own-globals",
+        &[
+            (
+                "src/shared/testing.luau",
+                "return { name = \"alias\", it = require(\"@Jest\").it }\n",
+            ),
+            (
+                "src/shared/Own.spec.luau",
+                "local JestGlobals = require(\"@JestGlobals\")\n\
+                 JestGlobals.it(\"runs\", function()\n    \
+                 print(\"from:\", JestGlobals.name or \"Jest\")\nend)\n",
+            ),
+        ],
+    );
+    project.evi(&["test"]).expect(0, &["from: Jest"]);
+
+    // Its Wally package, next to evi's Jest.
+    let tree = project.read("default.project.json");
+    project.write(
+        "default.project.json",
+        &tree.replace(
+            "\"Shared\"",
+            "\"DevPackages\": { \"$path\": \"DevPackages\" }, \"Shared\"",
+        ),
+    );
+    project.write("DevPackages/JestGlobals.lua", "error(\"never loaded\")\n");
+    project.evi(&["test"]).expect(0, &["from: Jest"]);
+
+    project.write(
+        "evi.toml",
+        "[aliases]\nJestGlobals = \"src/shared/testing\"\n\
+         Jest = \"@game/ReplicatedStorage/DevPackages/JestGlobals\"\n",
+    );
+    project.evi(&["test"]).expect(0, &["from: alias"]);
 }
 
 #[test]
