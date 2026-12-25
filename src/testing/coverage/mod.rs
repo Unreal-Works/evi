@@ -97,9 +97,9 @@ impl Universe {
             include: if config.include.is_empty() {
                 None
             } else {
-                Some(globs(&config.include, "include")?)
+                Some(globs(&config.include, "test.coverage.include")?)
             },
-            exclude: globs(&config.exclude, "exclude")?,
+            exclude: globs(&config.exclude, "test.coverage.exclude")?,
         })
     }
 
@@ -121,13 +121,13 @@ impl Universe {
     }
 }
 
-fn globs(patterns: &[String], option: &str) -> Result<GlobSet> {
+pub fn globs(patterns: &[String], option: &str) -> Result<GlobSet> {
     let mut set = GlobSetBuilder::new();
     for pattern in patterns {
         let glob = GlobBuilder::new(pattern)
             .literal_separator(true)
             .build()
-            .with_context(|| format!("invalid glob in test.coverage.{option}"))?;
+            .with_context(|| format!("invalid glob in {option}"))?;
         set.add(glob);
     }
     Ok(set.build()?)

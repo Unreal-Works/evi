@@ -67,42 +67,90 @@ end
 -- Which of several workers this is, if there are more.
 local worker: { index: number, count: number }? = _G.__EVI_TEST_WORKER
 
+type Split = {
+	-- Who runs each block, which is one of the file's tests or `describe` blocks.
+	owners: { [string]: number },
+	-- Takes the blocks that evi doesn't know yet, such as new ones.
+	first: number,
+}
+-- The test files that several workers run a part of.
+local splits: { [string]: Split } = {}
+
 -- Every worker finds all test files, and then keeps its own share of them. The
--- shares fit together, because all workers split the same list the same way:
--- the longest file first, each to whoever has the least to do.
+-- shares fit together, because all workers split the same list the same way: what
+-- takes longest first, each to whoever gets done with it first.
 _G.__EVI_TEST_SHARE = function(tests: { { path: string, script: ModuleScript } })
 	if not worker then
 		return tests
 	end
-	local costs, order = {}, {}
-	for index, test in tests do
-		costs[index] = math.max(1, options.times[test.path] or #test.script.Source * options.timePerByte)
-		order[index] = index
+	local count = {}
+	for _, test in tests do
+		count[test.path] = (count[test.path] or 0) + 1
 	end
-	table.sort(order, function(a, b)
-		if costs[a] ~= costs[b] then
-			return costs[a] > costs[b]
-		elseif tests[a].path ~= tests[b].path then
-			return tests[a].path < tests[b].path
+
+	type Work = { test: number, path: string, block: string, cost: number, setup: number }
+	local list: { Work } = {}
+	for index, test in tests do
+		local known = options.split[test.path]
+		-- Several projects can have the same file, and each runs all of it.
+		if known and count[test.path] == 1 and next(known.blocks) then
+			for block, time in known.blocks do
+				table.insert(
+					list,
+					{ test = index, path = test.path, block = block, cost = math.max(1, time), setup = known.setup }
+				)
+			end
+		else
+			local time = options.times[test.path] or #test.script.Source * options.timePerByte
+			table.insert(list, { test = index, path = test.path, block = "", cost = math.max(1, time), setup = 0 })
 		end
-		return a < b
+	end
+	table.sort(list, function(a, b)
+		if a.cost ~= b.cost then
+			return a.cost > b.cost
+		elseif a.path ~= b.path then
+			return a.path < b.path
+		elseif a.block ~= b.block then
+			return a.block < b.block
+		end
+		return a.test < b.test
 	end)
+
 	local loads = table.create(worker.count, 0)
-	local mine = {}
-	for _, index in order do
-		local lightest = 1
-		for other, load in loads do
-			if load < loads[lightest] then
-				lightest = other
+	local owners: { [number]: { [number]: boolean } } = {}
+	local blocks: { [string]: { [string]: number } } = {}
+	for _, work in list do
+		local with = owners[work.test] or {}
+		owners[work.test] = with
+		local best, bestLoad = 1, math.huge
+		for index, load in loads do
+			-- Everyone with a part of the file runs what comes before its tests.
+			local after = load + work.cost + (if with[index] then 0 else work.setup)
+			if after < bestLoad then
+				best, bestLoad = index, after
 			end
 		end
-		loads[lightest] += costs[index]
-		mine[index] = lightest == worker.index
+		loads[best] = bestLoad
+		with[best] = true
+		if work.block ~= "" then
+			blocks[work.path] = blocks[work.path] or {}
+			blocks[work.path][work.block] = best
+		end
 	end
+
 	local share = {}
 	for index, test in tests do
-		if mine[index] then
+		local with = owners[index]
+		if with[worker.index] then
 			table.insert(share, test)
+		end
+		local first = next(with) :: number
+		local alone = next(with, first) == nil
+		if not alone then
+			for other in with do
+				first = math.min(first, other)
+			end
+			splits[test.path] = { owners = blocks[test.path], first = first }
 		end
 	end
 	return share
@@ -180,8 +228,9 @@ game:GetService("ScriptContext"):SetTimeout(options.scriptTimeout)
 -- Jest only yields between files, so without a break now and then, that would be the limit for all
 -- tests of a file together.
 local BREAK_INTERVAL = math.min(options.scriptTimeout * 0.25, 1.0)
--- Roblox also limits how often deferred threads can defer another one in a row.
-local MAX_DEFERRED = 65
+-- Roblox also limits how often deferred threads can defer another one in a row. On a
+-- simulated clock, no time goes by before the break, so there it's the only limit.
+local MAX_DEFERRED = if options.simulated then 4 else 65
 local lastBreak = os.clock()
 local deferred = 0
 
@@ -283,16 +332,133 @@ local function titlesOf(testOrHook: any): { string }
 	return titles
 end
 
+-- On a simulated clock, a script can't tell how long something really takes. So evi
+-- looks at when these lines come out of Rustudio, before and after each file.
+local marks = 0
+local marksOf: { [string]: { number } } = {}
+
+local function mark(): number?
+	if not options.simulated then
+		return nil
+	end
+	marks += 1
+	warn("evi:mark " .. marks)
+	-- They come out at the end of a step.
+	task.wait()
+	return marks
+end
+
+-- What this worker ran of a file in `options.split`.
+type Part = {
+	-- For each test that it ran, which one of the file that is and its block.
+	tests: { { index: number, block: string } },
+	-- Whether none of the tests were for this worker.
+	empty: boolean,
+	snapshots: { path: string, changed: { string }, unchecked: { string } }?,
+}
+local parts: { [string]: Part } = {}
+
+local function countTests(block: any): number
+	if block.type == "test" then
+		return 1
+	end
+	local count = 0
+	for _, child in block.children do
+		count += countTests(child)
+	end
+	return count
+end
+
+-- Called when Jest has loaded a file and is about to run its tests. Takes out those
+-- that are for other workers.
+-- selene: allow(global_usage)
+_G.__EVI_TEST_SELECT = function(root: any)
+	local file = running.file
+	if not file or not options.split[file] then
+		return
+	end
+	-- Files often have a single block around all of their tests.
+	local parent = root
+	while #parent.children == 1 and parent.children[1].type == "describeBlock" do
+		parent = parent.children[1]
+	end
+	local split = splits[file]
+	local part: Part = { tests = {}, empty = false }
+	local mine = {}
+	local index = 0
+	for _, child in parent.children do
+		local block = tostring(child.name)
+		local isMine = not split or (split.owners[block] or split.first) == (worker :: any).index
+		if isMine then
+			table.insert(mine, child)
+		end
+		for _ = 1, countTests(child) do
+			index += 1
+			if isMine then
+				table.insert(part.tests, { index = index, block = block })
+			end
+		end
+	end
+	part.empty = index > 0 and #part.tests == 0
+	parent.children = mine
+	parts[file] = part
+end
+
+-- Every worker has the whole snapshot file, but only runs some of the tests for it.
+-- evi puts together what they changed and which snapshots none of them used.
+local snapshotsBefore: { [any]: { [string]: string } } = {}
+
+-- selene: allow(global_usage)
+_G.__EVI_TEST_SNAPSHOTS = {
+	loaded = function(state: any)
+		if running.file and splits[running.file] then
+			snapshotsBefore[state] = table.clone(state._snapshotData)
+		end
+	end,
+	-- Called right before Jest cleans up and writes the file.
+	done = function(state: any, tests: { { fullName: string, status: string } })
+		local before = snapshotsBefore[state]
+		local part = parts[running.file :: string]
+		if not before or not part then
+			return
+		end
+		snapshotsBefore[state] = nil
+		for _, test in tests do
+			if test.status == "pending" or test.status == "failed" then
+				state:markSnapshotsAsCheckedForTest(test.fullName)
+			end
+		end
+		local changed = {}
+		for key, text in state._snapshotData do
+			if before[key] ~= text then
+				table.insert(changed, key)
+			end
+		end
+		part.snapshots = {
+			path = snapshotPath(state._snapshotPath.getPath()),
+			changed = changed,
+			unchecked = state:getUncheckedKeys(),
+		}
+		state._uncheckedKeys:clear()
+		state._dirty = next(state._snapshotData) ~= nil
+	end,
+}
+
 -- Wrapped around the functions with which Jest runs a file, and a test or hook.
 -- selene: allow(global_usage)
 _G.__EVI_TEST_WRAPPERS = {
 	runTest = function(runTest)
 		return function(file: ModuleScript, ...)
 			local args = table.pack(...)
+			local path = filePathOf(file)
+			local first = mark()
 			local promise = runApart(function()
-				running = { file = filePathOf(file) }
+				running = { file = path }
 				return runTest(file, table.unpack(args, 1, args.n))
 			end)
+			if first then
+				marksOf[path] = { first, mark() :: number }
+			end
 			return promise or error({ message = SCRIPT_TIMEOUT, stack = "" })
 		end
 	end,
@@ -381,9 +547,17 @@ local function run()
 
 	local files = {}
 	for _, file in results.testResults do
+		local part = parts[file.testFilePath]
+		-- Jest finds it wrong that there are no tests.
+		if part and part.empty then
+			continue
+		end
 		local tests = {}
-		for _, test in file.testResults or {} do
+		for index, test in file.testResults or {} do
+			local place = if part then part.tests[index] else nil
 			table.insert(tests, {
+				index = if place then place.index else nil,
+				block = if place then place.block else nil,
 				ancestors = test.ancestorTitles,
 				title = test.title,
 				status = test.status,
@@ -398,6 +572,8 @@ local function run()
 			error = if file.testExecError then file.failureMessage or describe(file.testExecError) else nil,
 			duration = if file.perfStats then file.perfStats.runtime else nil,
 			tests = tests,
+			marks = marksOf[file.testFilePath],
+			snapshots = if part then part.snapshots else nil,
 		})
 	end
 

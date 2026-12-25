@@ -14,7 +14,7 @@ mod sandbox;
 pub mod style;
 mod times;
 
-use std::collections::HashMap;
+use std::collections::{BTreeMap, HashMap};
 use std::fs;
 use std::io::{self, Write as _};
 use std::path::{Path, PathBuf};
@@ -31,7 +31,7 @@ use crate::testing::jest::{Choice, RunnerOptions};
 use crate::testing::output::Timing;
 use crate::testing::place::Place;
 use crate::testing::results::{Report, Results};
-use crate::testing::times::Times;
+use crate::testing::times::{SplitFile, Times};
 use crate::tools::ToolExitError;
 
 const RUNNER: &str = include_str!("runner.luau");
@@ -81,6 +81,10 @@ pub fn run(config: &EviConfig, args: &TestArgs) -> Result<()> {
     if settings.workers == Some(0) {
         bail!("test.workers must be at least 1");
     }
+    if settings.simulated_fps == Some(0) {
+        bail!("test.simulated_fps must be at least 1");
+    }
+    let split = coverage::globs(&settings.split, "test.split")?;
     // The runner can't end the run while a script keeps it waiting.
     let script_timeout = settings.script_timeout.min(settings.timeout);
     // Fail before building when there is nothing to run the tests in.
@@ -109,7 +113,7 @@ pub fn run(config: &EviConfig, args: &TestArgs) -> Result<()> {
         })
         .transpose()?;
     let jest = jest::install(&mut place, &choice, &settings.jest_path)?;
-    let mut times = Times::load(settings.coverage.enabled);
+    let mut times = Times::load(settings.coverage.enabled, settings.simulated_fps.is_some());
     let mut options = RunnerOptions {
         test_name_pattern: args
             .test_name_pattern
@@ -132,6 +136,18 @@ pub fn run(config: &EviConfig, args: &TestArgs) -> Result<()> {
         skip_dependencies: false,
         times: times.files().clone(),
         time_per_byte: times.per_byte(&place),
+        // Sharing a file is for all of its tests, and evi doesn't know which of them
+        // match a pattern.
+        split: if args.test_name_pattern.is_none() {
+            place
+                .files()
+                .filter(|(path, _)| split.is_match(path))
+                .map(|(path, _)| (path.to_string(), times.split(path)))
+                .collect()
+        } else {
+            BTreeMap::new()
+        },
+        simulated: settings.simulated_fps.is_some(),
     };
     let support = jest::add_support(
         &mut place,
@@ -141,7 +157,13 @@ pub fn run(config: &EviConfig, args: &TestArgs) -> Result<()> {
         style::Style::stderr().color,
     )?;
     let workers = if support.can_split {
-        let count = count_test_files(&place, &args.filters, support.has_custom_configs, &times)?;
+        let count = count_test_files(
+            &place,
+            &args.filters,
+            support.has_custom_configs,
+            &times,
+            &options.split,
+        )?;
         choose_worker_count(count, settings.workers)
     } else {
         1
@@ -163,6 +185,7 @@ pub fn run(config: &EviConfig, args: &TestArgs) -> Result<()> {
         timeout: settings.timeout + script_timeout + TIMEOUT_GRACE,
         render: false,
         server_only: !settings.player.unwrap_or(settings.run_scripts),
+        simulated_fps: settings.simulated_fps,
         verbose: args.verbose,
     };
     let (results, problems) = run_workers(
@@ -171,11 +194,13 @@ pub fn run(config: &EviConfig, args: &TestArgs) -> Result<()> {
         workers,
         &file_order,
         settings.timeout,
+        args.update_snapshot,
         args.verbose,
     );
     let rustudio = started.elapsed() - build;
 
-    if args.test_name_pattern.is_none() {
+    // Without a worker's results, a file that it had a part of looks shorter than it is.
+    if args.test_name_pattern.is_none() && problems.is_empty() {
         times.update(&results, &place);
     }
     save_snapshots(&results, &place)?;
@@ -288,6 +313,7 @@ fn run_workers(
     workers: usize,
     file_order: &HashMap<String, usize>,
     timeout: f32,
+    update_snapshot: bool,
     verbose: bool,
 ) -> (Results, Vec<String>) {
     tracing::debug!(workers, "running tests");
@@ -322,7 +348,8 @@ fn run_workers(
             }
         }
     }
-    (Results::merge(parts, file_order), problems)
+    let results = Results::merge(parts, file_order, update_snapshot, &mut problems);
+    (results, problems)
 }
 
 /// The runner for one of several workers. Errors in it keep their line numbers.
@@ -350,24 +377,43 @@ fn finish_worker(mut run: ScriptRun, timeout: f32, verbose: bool) -> Result<Resu
         verbose || !has_results || !output::is_stopped_test(text)
     }));
     match report? {
-        Report::Results(results) => Ok(results),
+        Report::Results(mut results) => {
+            results.use_real_time(&run.marks);
+            Ok(results)
+        }
         Report::Error(message) => bail!("Jest could not run: {}", style::strip_ansi(&message)),
         Report::TimedOut(running) => Err(timed_out(timeout, &format!(": {running}"))),
     }
 }
 
-/// `files` is how many test files there seem to be, or `None` if only Jest can
-/// tell.
-fn choose_worker_count(files: Option<usize>, requested: Option<usize>) -> usize {
-    match (files, requested) {
-        (Some(files), Some(requested)) => requested.min(files).max(1),
+/// How much there is to share out between workers.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+struct TestCount {
+    files: usize,
+    /// Like `files`, but with each block of a split file for itself.
+    shares: usize,
+}
+
+/// `count` is what there seems to be, or `None` if only Jest can tell.
+fn choose_worker_count(count: Option<TestCount>, requested: Option<usize>) -> usize {
+    match (count, requested) {
+        (Some(count), Some(requested)) => requested.min(count.shares).max(1),
         (None, Some(requested)) => requested,
         (None, None) => 1,
-        (Some(files), None) if files < AUTO_MIN_FILES => 1,
-        (Some(files), None) => thread::available_parallelism()
-            .map_or(1, |count| count.get())
-            .min(AUTO_MAX_WORKERS)
-            .min(files.div_ceil(AUTO_FILES_PER_WORKER)),
+        (Some(TestCount { files, shares }), None) => {
+            let most = if shares > files {
+                // At least one file is worth a worker for each of its blocks.
+                shares
+            } else if files < AUTO_MIN_FILES {
+                1
+            } else {
+                files.div_ceil(AUTO_FILES_PER_WORKER)
+            };
+            thread::available_parallelism()
+                .map_or(1, |count| count.get())
+                .min(AUTO_MAX_WORKERS)
+                .min(most)
+        }
     }
 }
 
@@ -379,7 +425,8 @@ fn count_test_files(
     filters: &[String],
     custom_configs: bool,
     times: &Times,
-) -> Result<Option<usize>> {
+    split: &BTreeMap<String, SplitFile>,
+) -> Result<Option<TestCount>> {
     enum PathFilter {
         All,
         File(String),
@@ -405,7 +452,7 @@ fn count_test_files(
 
     // A jest.config can look for other files. The last run shows which.
     let by_times = custom_configs && !times.files().is_empty();
-    let count = place
+    let matching = place
         .files()
         .filter(|(path, id)| {
             if by_times {
@@ -421,10 +468,17 @@ fn count_test_files(
                     PathFilter::File(exact) => *path == exact,
                     PathFilter::Dir(prefix) => path.starts_with(prefix),
                 })
-        })
-        .count();
+        });
+    let mut count = TestCount {
+        files: 0,
+        shares: 0,
+    };
+    for (path, _) in matching {
+        count.files += 1;
+        count.shares += split.get(path).map_or(1, |file| file.blocks.len().max(1));
+    }
     // The first run with a jest.config may have more than it looks like.
-    Ok((!custom_configs || by_times || count > 0).then_some(count))
+    Ok((!custom_configs || by_times || count.files > 0).then_some(count))
 }
 
 /// Whether `path` matches Jest Roblox's default test discovery patterns
@@ -537,12 +591,25 @@ mod tests {
 
     #[test]
     fn worker_count_respects_explicit_override_and_auto_threshold() {
-        assert_eq!(choose_worker_count(Some(1), Some(4)), 1);
-        assert_eq!(choose_worker_count(Some(3), Some(4)), 3);
-        assert_eq!(choose_worker_count(Some(3), Some(2)), 2);
-        assert_eq!(choose_worker_count(Some(0), Some(2)), 1);
-        assert_eq!(choose_worker_count(Some(3), None), 1);
-        assert_eq!(choose_worker_count(Some(5), None), 1);
+        let whole = |files| {
+            Some(TestCount {
+                files,
+                shares: files,
+            })
+        };
+        assert_eq!(choose_worker_count(whole(1), Some(4)), 1);
+        assert_eq!(choose_worker_count(whole(3), Some(4)), 3);
+        assert_eq!(choose_worker_count(whole(3), Some(2)), 2);
+        assert_eq!(choose_worker_count(whole(0), Some(2)), 1);
+        assert_eq!(choose_worker_count(whole(3), None), 1);
+        assert_eq!(choose_worker_count(whole(5), None), 1);
+        let one_split = Some(TestCount {
+            files: 1,
+            shares: 3,
+        });
+        assert_eq!(choose_worker_count(one_split, Some(4)), 3);
+        let cores = thread::available_parallelism().map_or(1, |count| count.get());
+        assert_eq!(choose_worker_count(one_split, None), cores.min(3));
         // Jest decides, so there could be any number of them.
         assert_eq!(choose_worker_count(None, None), 1);
         assert_eq!(choose_worker_count(None, Some(2)), 2);

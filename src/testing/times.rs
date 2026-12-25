@@ -4,6 +4,8 @@
 use std::collections::BTreeMap;
 use std::path::PathBuf;
 
+use serde::{Deserialize, Serialize};
+
 use crate::cache;
 use crate::testing::place::{self, Place};
 use crate::testing::results::Results;
@@ -14,34 +16,82 @@ use crate::testing::results::Results;
 /// fresh CI runner, the size of a file has to do.
 pub struct Times {
     path: PathBuf,
-    files: BTreeMap<String, f64>,
+    saved: Saved,
 }
+
+#[derive(Debug, Default, Serialize, Deserialize)]
+#[serde(default)]
+struct Saved {
+    files: BTreeMap<String, f64>,
+    /// More about the files in `test.split`.
+    split: BTreeMap<String, SplitFile>,
+}
+
+/// Where the time in a test file goes, in milliseconds.
+#[derive(Debug, Default, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct SplitFile {
+    /// The tests or `describe` blocks to share out, by name.
+    pub blocks: BTreeMap<String, f64>,
+    /// Everything else, such as `beforeAll`. Each worker with one of the blocks
+    /// does that too.
+    pub setup: f64,
+}
+
+/// Below this, starting another Rustudio takes longer than the tests.
+const MIN_SPLIT_TIME: f64 = 2000.0;
 
 impl Times {
     /// What is known about the project in the current directory. Counting
     /// coverage slows down some files more than others, so those runs have
-    /// times of their own.
-    pub fn load(coverage: bool) -> Self {
-        Self::at(cache::project_file(if coverage {
-            "test-coverage"
-        } else {
-            "test"
-        }))
+    /// times of their own. So do those on a simulated clock, where waiting takes less
+    /// time. Until there are some, the others are better than nothing.
+    pub fn load(coverage: bool, simulated: bool) -> Self {
+        let kind = if coverage { "test/coverage" } else { "test" };
+        let real = cache::project_file(kind);
+        if !simulated {
+            return Self::at(real);
+        }
+        let times = Self::at(cache::project_file(&format!("{kind}/simulated")));
+        if times.saved.files.is_empty() {
+            return Self {
+                path: times.path,
+                ..Self::at(real)
+            };
+        }
+        times
     }
 
     fn at(path: PathBuf) -> Self {
-        let mut files: BTreeMap<String, f64> = cache::read(&path);
-        files.retain(|_, time| time.is_finite() && *time >= 0.0);
-        Self { path, files }
+        let mut saved: Saved = cache::read(&path);
+        let valid = |time: &f64| time.is_finite() && *time >= 0.0;
+        saved.files.retain(|_, time| valid(time));
+        saved
+            .split
+            .retain(|_, file| valid(&file.setup) && file.blocks.values().all(valid));
+        Self { path, saved }
     }
 
     pub fn files(&self) -> &BTreeMap<String, f64> {
-        &self.files
+        &self.saved.files
+    }
+
+    /// The blocks of a test file, if sharing them can save time.
+    pub fn split(&self, path: &str) -> SplitFile {
+        self.saved
+            .split
+            .get(path)
+            .filter(|file| {
+                file.blocks.len() > 1 && file.blocks.values().sum::<f64>() >= MIN_SPLIT_TIME
+            })
+            .cloned()
+            .unwrap_or_default()
     }
 
     /// Milliseconds to expect for each byte of a test file that has no time yet.
     pub fn per_byte(&self, place: &Place) -> f64 {
         let (time, bytes) = self
+            .saved
             .files
             .iter()
             .filter_map(|(path, time)| {
@@ -65,26 +115,49 @@ impl Times {
             let Some(time) = file.duration.filter(|_| !file.failed()) else {
                 continue;
             };
-            if self
-                .files
-                .get(&file.path)
-                .is_some_and(|old| near(*old, time))
-            {
+            changed |= keep(&mut self.saved.files, &file.path, time);
+
+            let blocks = file.blocks();
+            if blocks.is_empty() {
+                changed |= self.saved.split.remove(&file.path).is_some();
                 continue;
             }
-            self.files.insert(file.path.clone(), time.round());
-            changed = true;
+            let known = self.saved.split.entry(file.path.clone()).or_default();
+            if !near(known.setup, file.setup()) {
+                known.setup = file.setup().round();
+                changed = true;
+            }
+            let count = known.blocks.len();
+            known.blocks.retain(|name, _| blocks.contains_key(name));
+            changed |= known.blocks.len() != count;
+            for (name, time) in blocks {
+                changed |= keep(&mut known.blocks, &name, time);
+            }
         }
-        let known = self.files.len();
-        self.files.retain(|path, _| place.file(path).is_some());
-        if !changed && self.files.len() == known {
+        let known = self.saved.files.len();
+        self.saved
+            .files
+            .retain(|path, _| place.file(path).is_some());
+        self.saved
+            .split
+            .retain(|path, _| place.file(path).is_some());
+        if !changed && self.saved.files.len() == known {
             return;
         }
         // The next run works without them.
-        if let Err(err) = cache::write(&self.path, &self.files) {
+        if let Err(err) = cache::write(&self.path, &self.saved) {
             tracing::debug!("couldn't remember the test times: {err:#}");
         }
     }
+}
+
+/// Remember a time, and return whether that changed anything.
+fn keep(times: &mut BTreeMap<String, f64>, name: &str, time: f64) -> bool {
+    if times.get(name).is_some_and(|old| near(*old, time)) {
+        return false;
+    }
+    times.insert(name.to_string(), time.round());
+    true
 }
 
 /// Whether two times are close enough to keep the old one. Otherwise files
@@ -109,6 +182,8 @@ mod tests {
                     error: error.map(str::to_string),
                     duration: Some(*duration),
                     tests: Vec::new(),
+                    marks: None,
+                    snapshots: None,
                 })
                 .collect(),
             ..Results::default()
@@ -149,6 +224,51 @@ mod tests {
 
         std::fs::write(&path, "{ broken").unwrap();
         assert!(Times::at(path).files().is_empty());
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn remembers_the_blocks_of_files_worth_sharing() {
+        let dir = std::env::temp_dir().join(format!("evi-blocks-{}", std::process::id()));
+        let path = dir.join("project.json");
+        let place = Place::with_files(&["long", "short"]);
+        let file = |path: &str, blocks: &[(&str, f64)]| -> TestFile {
+            let tests: Vec<_> = blocks
+                .iter()
+                .map(|(block, time)| {
+                    serde_json::json!({
+                        "title": "runs", "status": "passed", "block": block, "duration": time
+                    })
+                })
+                .collect();
+            let time: f64 = blocks.iter().map(|(_, time)| time).sum();
+            serde_json::from_value(
+                serde_json::json!({ "path": path, "duration": time + 500.0, "tests": tests }),
+            )
+            .unwrap()
+        };
+        let run = |files| Results {
+            files,
+            ..Results::default()
+        };
+
+        let mut times = Times::at(path.clone());
+        times.update(
+            &run(vec![
+                file("long", &[("a", 900.0), ("a", 900.0), ("b", 700.0)]),
+                file("short", &[("a", 300.0), ("b", 300.0)]),
+            ]),
+            &place,
+        );
+        let mut times = Times::at(path.clone());
+        let long = times.split("long");
+        assert_eq!(long.setup, 500.0);
+        assert_eq!(long.blocks["a"], 1800.0);
+        assert_eq!(times.split("short"), SplitFile::default());
+
+        // Without b, there is nothing left to share.
+        times.update(&run(vec![file("long", &[("a", 2500.0)])]), &place);
+        assert_eq!(Times::at(path).split("long"), SplitFile::default());
         let _ = std::fs::remove_dir_all(&dir);
     }
 }

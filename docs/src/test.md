@@ -61,6 +61,27 @@ All get about the same amount of work. For that, evi remembers how long each tes
 took, in its cache folder outside of the project. On the first run, such as on a new CI
 runner, it goes by the size of the files.
 
+### Share a long test file
+
+The run can't get shorter than its longest file, unless several workers share it:
+
+```toml
+[test]
+split = ["tests/integration/*.spec.luau"]
+```
+
+evi then gives each worker some of the `describe` blocks and tests at the top of the
+file, or those inside if a single `describe` has everything. They can't rely on each
+other anymore, because they may run in different games. Each worker loads the file and
+runs its `beforeAll` for itself, so this pays off when the tests take longer than that and
+there are cores to spare. With only two, it often changes nothing.
+
+It starts with the second run, since evi has to know how long each block takes. Files
+with less than 2 seconds of tests stay whole, and so do all files with `-t`. In CI,
+[keep the times](ci.md#keep-the-test-times) between runs.
+
+### Bail
+
 A config with `bail` always gets one worker, because the others wouldn't know when to
 stop.
 
@@ -73,6 +94,25 @@ In Roblox itself it is 10 seconds.
 
 A run that isn't done after 60 seconds stops too, and evi names the test that was
 still running. [`timeout`](config.md#tests-and-coverage) changes how long a run can take.
+
+## Simulated clock
+
+Tests that wait for the game, such as for an enemy to walk somewhere, normally wait in
+real time. With a simulated clock, the game goes as fast as the computer allows:
+
+```toml
+[test]
+simulated_fps = 60
+```
+
+Every step moves the game ahead by a 60th of a second, however long it really takes.
+`task.wait`, `os.clock`, tweens and physics all follow. Fewer steps are less work, but
+the game has to cope with a lower frame rate.
+
+Try it before you keep it. A game that is already busy all the time gets slower instead,
+because it can't skip a step to keep up.
+
+`timeout` counts game time then. The results show about how long the tests really took.
 
 ## Jest's options
 

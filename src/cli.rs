@@ -343,6 +343,11 @@ pub enum Command {
         /// Number of Rustudio workers to run in parallel. Defaults to automatic.
         #[arg(long, short = 'j')]
         workers: Option<usize>,
+
+        /// Run the game on a simulated clock with this many steps a second, as fast
+        /// as the computer allows.
+        #[arg(long, value_name = "FPS")]
+        simulated_fps: Option<u32>,
     },
 
     /// Format Luau files.

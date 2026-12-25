@@ -15,6 +15,7 @@ use serde::Serialize;
 use crate::diagnostics::{Severity, emit_message};
 use crate::testing::place::{self, Place};
 use crate::testing::sandbox;
+use crate::testing::times::SplitFile;
 use crate::tools::luau_lsp::write_shared;
 
 /// Jest Roblox and its dependencies. vendor/jest-roblox/README.md says how the
@@ -105,6 +106,10 @@ pub struct RunnerOptions {
     pub times: BTreeMap<String, f64>,
     /// Milliseconds to expect for each byte of a test file without a time.
     pub time_per_byte: f64,
+    /// Test files that several workers can share, by path.
+    pub split: BTreeMap<String, SplitFile>,
+    /// Whether the game runs on a simulated clock.
+    pub simulated: bool,
 }
 
 /// What `add_support` prepared in the place.
@@ -286,6 +291,14 @@ pub fn add_support(
         );
     }
 
+    if !options.split.is_empty() && patch.splits_files < SPLIT_PATCHES.len() {
+        emit_message(
+            Severity::Warning,
+            "this Jest can't split test files between workers, so test.split does nothing",
+        );
+        options.split.clear();
+    }
+
     let server_storage = place.service("ServerStorage");
     let reference = |name: &str, target: Ref| {
         InstanceBuilder::new("ObjectValue")
@@ -351,6 +364,8 @@ pub fn add_support(
 struct PatchSummary {
     service_lookups: usize,
     splits_tests: bool,
+    /// How many of `SPLIT_PATCHES` this Jest has.
+    splits_files: usize,
     extra_modules: Vec<Ref>,
 }
 
@@ -363,6 +378,7 @@ fn patch_place_dom(
 ) -> PatchSummary {
     let mut service_lookups = 0;
     let mut splits_tests = false;
+    let mut splits_files = 0;
     let mut scripts_to_disable: Vec<Ref> = Vec::new();
     let mut source_updates: Vec<(Ref, String)> = Vec::new();
     let mut extra_modules: Vec<Ref> = Vec::new();
@@ -398,6 +414,12 @@ fn patch_place_dom(
                 } else if name == "runJest" && source.contains(ALL_TESTS_FOUND) {
                     splits_tests = true;
                     source_updates.push((id, split_tests(source)));
+                } else if let Some((_, from, to)) = SPLIT_PATCHES
+                    .iter()
+                    .find(|(module, from, _)| name == *module && source.contains(from))
+                {
+                    splits_files += 1;
+                    source_updates.push((id, source.replacen(from, to, 1)));
                 } else if source.contains("function Runtime_private:requireInternalModule") {
                     source_updates.push((id, wrap_jest_runtime(source)));
                 } else if source.contains("function resolveInstancePath(") {
@@ -423,6 +445,7 @@ fn patch_place_dom(
     PatchSummary {
         service_lookups,
         splits_tests,
+        splits_files,
         extra_modules,
     }
 }
@@ -551,6 +574,31 @@ fn split_tests(source: &str) -> String {
         1,
     )
 }
+
+/// What lets several workers share a test file, see runner.luau: the module to change,
+/// the code in it and what goes there instead.
+const SPLIT_PATCHES: &[(&str, &str, &str)] = &[
+    // Before the tests of a file run.
+    (
+        "run",
+        "_runTestsForDescribeBlock(rootDescribeBlock):expect()",
+        "_G.__EVI_TEST_SELECT(rootDescribeBlock) _runTestsForDescribeBlock(rootDescribeBlock):expect()",
+    ),
+    // When its snapshots are loaded.
+    (
+        "jestAdapterInit",
+        "return { globals = globalsObject, snapshotState = snapshotState }",
+        "_G.__EVI_TEST_SNAPSHOTS.loaded(snapshotState) \
+         return { globals = globalsObject, snapshotState = snapshotState }",
+    ),
+    // Before they are written.
+    (
+        "jestAdapter",
+        "_addSnapshotData(results, snapshotState)",
+        "_G.__EVI_TEST_SNAPSHOTS.done(snapshotState, results.testResults) \
+         _addSnapshotData(results, snapshotState)",
+    ),
+];
 
 /// Share stateless internal Jest packages via native `require` instead of
 /// recompiling and re-executing them through `loadstring` and `setfenv` for
