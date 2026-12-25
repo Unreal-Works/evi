@@ -37,3 +37,16 @@ Every command here exits with 0 when all is well and with something else when it
 - **`evi rbx check`**, if you add it, fails when an asset or a product isn't on Roblox yet.
   It needs [no key](rbx.md#in-ci).
 - **`evi test`** doesn't write missing snapshots in CI, but fails.
+
+## Keep the test times
+
+`evi test` shares out the test files by how long they took last time, which a new runner
+doesn't know. In a larger project, keep that between runs with a step before `evi test`:
+
+```yaml
+      - uses: actions/cache@v6
+        with:
+          path: ~/.cache/evi/test
+          key: evi-test-${{ github.run_id }}
+          restore-keys: evi-test-
+```

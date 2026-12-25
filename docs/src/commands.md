@@ -74,6 +74,8 @@ paths. See [Test](test.md).
 - `-j`, `--workers <COUNT>`: number of
   [Rustudio workers](test.md#parallel-workers) to run in parallel. By default, larger
   suites get several.
+- `--simulated-fps <FPS>`: run the game on a
+  [simulated clock](test.md#simulated-clock) with this many steps a second.
 
 ## evi check
 

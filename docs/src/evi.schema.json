@@ -1166,6 +1166,20 @@
           "format": "float",
           "type": "number"
         },
+        "simulated_fps": {
+          "description": "Run the game on a simulated clock with this many steps a second, as fast as the computer allows, instead of in real time.",
+          "format": "uint32",
+          "minimum": 1,
+          "type": "integer"
+        },
+        "split": {
+          "default": [],
+          "description": "Globs of test files that several workers can share. Their `describe` blocks have to work without each other.",
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
         "timeout": {
           "default": 60.0,
           "description": "Seconds of Play before the run is stopped.",

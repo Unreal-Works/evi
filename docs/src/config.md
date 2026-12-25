@@ -375,6 +375,12 @@ run_scripts = false
 # Number of Rustudio workers to run in parallel (unset chooses automatically)
 # workers = 4
 
+# Test files that several workers can share
+split = []
+
+# Steps a second on a simulated clock, which doesn't wait for real time
+# simulated_fps = 60
+
 [test.coverage]
 enabled = false
 directory = "coverage"

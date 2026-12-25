@@ -253,6 +253,13 @@ pub struct TestConfig {
     pub player: Option<bool>,
     /// Number of Rustudio workers to run in parallel. Leave unset to choose automatically.
     pub workers: Option<usize>,
+    /// Globs of test files that several workers can share. Their `describe` blocks
+    /// have to work without each other.
+    pub split: Vec<String>,
+    /// Run the game on a simulated clock with this many steps a second, as fast as
+    /// the computer allows, instead of in real time.
+    #[schemars(range(min = 1))]
+    pub simulated_fps: Option<u32>,
     /// Which code the tests run.
     pub coverage: CoverageConfig,
 }
@@ -267,6 +274,8 @@ impl Default for TestConfig {
             run_scripts: false,
             player: None,
             workers: None,
+            split: Vec::new(),
+            simulated_fps: None,
             coverage: CoverageConfig::default(),
         }
     }

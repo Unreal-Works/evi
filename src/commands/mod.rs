@@ -484,6 +484,7 @@ pub fn run(config: &EviConfig, args: RunArgs) -> Result<()> {
         timeout: args.timeout,
         render: args.render,
         server_only: false,
+        simulated_fps: None,
         verbose: args.verbose,
     };
     let outcome = rustudio::run_script(&config.rustudio, &options)?;

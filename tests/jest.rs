@@ -5,6 +5,7 @@ use std::fs;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output};
 use std::sync::atomic::{AtomicUsize, Ordering};
+use std::time::{SystemTime, UNIX_EPOCH};
 
 use serde_json::Value;
 
@@ -75,6 +76,27 @@ impl Project {
     /// Where evi keeps what it remembers, apart from the real one.
     fn cache(&self) -> PathBuf {
         self.0.join(".cache")
+    }
+
+    /// The file with how long the tests took. The `kind` is `test` or `test/coverage`.
+    fn times(&self, kind: &str) -> PathBuf {
+        fs::read_dir(self.cache().join("evi").join(kind))
+            .expect("evi remembers the times")
+            .map(|entry| entry.expect("entry").path())
+            .find(|path| path.is_file())
+            .expect("a file for the project")
+    }
+
+    /// Have evi expect 5 seconds for each block of a test file.
+    fn remember_blocks(&self, kind: &str, file: &str, blocks: &[&str]) {
+        let blocks: serde_json::Map<String, Value> = blocks
+            .iter()
+            .map(|block| (block.to_string(), 5000.into()))
+            .collect();
+        let mut times = serde_json::json!({ "files": {}, "split": {} });
+        times["files"][file] = (blocks.len() * 5000).into();
+        times["split"][file] = serde_json::json!({ "setup": 100, "blocks": blocks });
+        fs::write(self.times(kind), times.to_string()).expect("write times");
     }
 
     fn evi(&self, args: &[&str]) -> Run {
@@ -970,12 +992,7 @@ fn workers_share_the_time_that_files_take() {
             "Tests  4 passed (4)",
         ],
     );
-    let times = fs::read_dir(project.cache().join("evi/test"))
-        .expect("evi remembers the times")
-        .next()
-        .expect("a file for the project")
-        .expect("entry")
-        .path();
+    let times = project.times("test");
     let remembered = fs::read_to_string(&times).unwrap();
     assert!(
         remembered.contains("src/shared/D.spec.luau"),
@@ -985,8 +1002,8 @@ fn workers_share_the_time_that_files_take() {
     // One small file takes the longest. B is new, and C has the most time for its size.
     fs::write(
         &times,
-        r#"{ "src/shared/A.spec.luau": 100, "src/shared/C.spec.luau": 200,
-            "src/shared/D.spec.luau": 5000 }"#,
+        r#"{ "files": { "src/shared/A.spec.luau": 100, "src/shared/C.spec.luau": 200,
+            "src/shared/D.spec.luau": 5000 } }"#,
     )
     .unwrap();
     project.evi(&["test", "-j", "2"]).expect(
@@ -998,6 +1015,287 @@ fn workers_share_the_time_that_files_take() {
             "Tests  4 passed (4)",
         ],
     );
+}
+
+/// A project with a test file that workers can share.
+fn split_project(name: &str, body: &str) -> Project {
+    Project::new(
+        name,
+        &[
+            ("evi.toml", "[test]\nsplit = [\"src/shared/*.spec.luau\"]\n"),
+            ("src/shared/Long.spec.luau", &spec(body)),
+            (
+                "src/shared/Lib.luau",
+                "local Lib = {}\nfunction Lib.first() return 1 end\n\
+                 function Lib.second() return 2 end\nreturn Lib\n",
+            ),
+        ],
+    )
+}
+
+#[test]
+fn workers_can_share_a_test_file() {
+    if !has_rustudio() {
+        return;
+    }
+    let project = split_project(
+        "split",
+        "local Lib = require(ReplicatedStorage.Shared.Lib)\n\
+         local function where(what)\n    \
+             local worker = _G.__EVI_TEST_WORKER\n    \
+             print(what, \"in\", if worker then worker.index else 0)\n\
+         end\n\
+         describe(\"game\", function()\n    \
+             JestGlobals.beforeAll(function() where(\"setup\") task.wait(0.2) end)\n    \
+             describe(\"first\", function()\n        \
+                 it(\"a\", function() where(\"a\") task.wait(0.1) expect(Lib.first()).toBe(1) end)\n        \
+                 it(\"b\", function() where(\"b\") expect(Lib.first()).toBe(1) end)\n    \
+             end)\n    \
+             it(\"c\", function() where(\"c\") expect(Lib.second()).toBe(2) end)\n    \
+             it.skip(\"d\", function() where(\"d\") end)\n\
+         end)",
+    );
+    // evi doesn't know yet what's in the file.
+    let first = project.evi(&["test", "-j", "2"]);
+    first.expect(
+        0,
+        &["setup in 0", "c in 0", "Tests  3 passed | 1 skipped (4)"],
+    );
+    let times: Value =
+        serde_json::from_str(&fs::read_to_string(project.times("test")).unwrap()).unwrap();
+    let split = &times["split"]["src/shared/Long.spec.luau"];
+    assert!(split["setup"].as_f64().unwrap() >= 100.0, "{times}");
+    assert!(
+        split["blocks"]["first"].as_f64().unwrap() >= 100.0,
+        "{times}"
+    );
+    assert_eq!(split["blocks"].as_object().unwrap().len(), 3, "{times}");
+    // Sharing something this short would only take longer.
+    project
+        .evi(&["test", "-j", "2"])
+        .expect(0, &["setup in 0", "Tests  3 passed | 1 skipped (4)"]);
+
+    project.remember_blocks("test", "src/shared/Long.spec.luau", &["first", "c"]);
+    let run = project.evi(&["test", "--verbose"]);
+    run.expect(
+        0,
+        &[
+            "setup in 1",
+            "setup in 2",
+            "c in 1",
+            "a in 2",
+            "b in 2",
+            "Test Files  1 passed (1)",
+            "Tests  3 passed | 1 skipped (4)",
+            "2 workers",
+        ],
+    );
+    assert!(!run.text.contains("d in"), "{}", run.text);
+    let results = &run.text[run.text.find("✓ src/shared/Long.spec.luau").expect("file")..];
+    let places: Vec<_> = ["✓ a", "✓ b", "✓ c", "↓ d"]
+        .iter()
+        .map(|title| results.find(title))
+        .collect();
+    assert!(places.is_sorted() && places[0].is_some(), "{}", run.text);
+
+    // evi has its own times for coverage.
+    let calls = || -> Vec<String> {
+        let lcov = project.read("coverage/lcov.info");
+        let calls = lcov.lines().filter(|line| line.starts_with("FNDA:"));
+        calls.map(str::to_string).collect()
+    };
+    project
+        .evi(&["test", "--coverage"])
+        .expect(0, &["setup in 0"]);
+    let whole = calls();
+    assert_eq!(whole.len(), 2, "{whole:?}");
+    project.remember_blocks(
+        "test/coverage",
+        "src/shared/Long.spec.luau",
+        &["first", "c"],
+    );
+    project
+        .evi(&["test", "--coverage"])
+        .expect(0, &["setup in 2", "2 workers"]);
+    assert_eq!(calls(), whole);
+
+    // A name pattern can leave little to share.
+    project.remember_blocks("test", "src/shared/Long.spec.luau", &["first", "c"]);
+    let run = project.evi(&["test", "-t", "first a"]);
+    run.expect(0, &["a in 0", "Tests  1 passed | 3 skipped (4)"]);
+}
+
+#[test]
+fn a_shared_file_reports_failures_and_new_tests_once() {
+    if !has_rustudio() {
+        return;
+    }
+    let file = "src/shared/Long.spec.luau";
+    let project = split_project(
+        "split-failures",
+        "it(\"one\", function() end)\n\
+         it(\"two\", function() expect(1).toBe(2) end)\n\
+         it(\"new\", function() end)",
+    );
+    project
+        .evi(&["test"])
+        .expect(1, &["Tests  1 failed | 2 passed (3)"]);
+    // The other worker has none of the tests that are there now.
+    fs::create_dir_all(project.cache().join("evi/test")).unwrap();
+    project.write(
+        "src/shared/Other.spec.luau",
+        &spec("it(\"works\", function() end)"),
+    );
+    project.evi(&["test"]);
+    for known in [&["one", "two"][..], &["gone", "one"], &["gone", "lost"]] {
+        project.remember_blocks("test", file, known);
+        let run = project.evi(&["test", "-j", "2"]);
+        run.expect(
+            1,
+            &[
+                "src/shared/Long.spec.luau > two",
+                "Test Files  1 failed | 1 passed (2)",
+                "Tests  1 failed | 3 passed (4)",
+                "2 workers",
+            ],
+        );
+        assert_eq!(run.text.matches("FAIL").count(), 1, "{}", run.text);
+    }
+
+    project.write(file, "error(\"broken file\")\n");
+    project.remember_blocks("test", file, &["one", "two"]);
+    let run = project.evi(&["test"]);
+    run.expect(1, &["broken file", "Test Files  1 failed | 1 passed (2)"]);
+    assert_eq!(run.text.matches("FAIL").count(), 1, "{}", run.text);
+}
+
+#[test]
+fn a_shared_file_has_the_same_snapshots_as_a_whole_one() {
+    if !has_rustudio() {
+        return;
+    }
+    let file = "src/shared/Long.spec.luau";
+    let snapshot = "src/shared/__snapshots__/Long.spec.snap.luau";
+    let body = |two: usize, tests: &[usize]| {
+        tests
+            .iter()
+            .map(|test| {
+                let value = if *test == 2 { two } else { *test };
+                format!(
+                    "it(\"test {test}\", function() expect({{ value = {value} }}).toMatchSnapshot() \
+                     expect({value}).toMatchSnapshot(\"hint\") end)\n"
+                )
+            })
+            .collect::<String>()
+    };
+    let project = split_project("split-snapshots", &body(2, &[1, 2, 10]));
+    let whole = |args: &[&str]| {
+        let mut args = args.to_vec();
+        args.extend(["-j", "1"]);
+        project.evi(&args)
+    };
+    let shared = |args: &[&str]| {
+        project.remember_blocks("test", file, &["test 1", "test 2", "test 10"]);
+        let run = project.evi(&[args, &["-j", "3"]].concat());
+        assert!(run.text.contains("workers"), "{}", run.text);
+        run
+    };
+
+    whole(&["test"]).expect(0, &["Snapshots  6 written (6)"]);
+    let expected = project.read(snapshot);
+    fs::remove_file(project.0.join(snapshot)).unwrap();
+    shared(&["test"]).expect(0, &["Snapshots  6 written (6)"]);
+    assert_eq!(project.read(snapshot), expected);
+    shared(&["test"]).expect(0, &["Snapshots  6 passed (6)"]);
+    assert_eq!(project.read(snapshot), expected);
+
+    // Two of the snapshots change, and two are for a test that's gone. The failure
+    // keeps Jest from getting to the third.
+    project.write(file, &spec(&body(7, &[1, 2])));
+    whole(&["test"]).expect(1, &["Tests  1 failed | 1 passed (2)", "3 obsolete"]);
+    shared(&["test"]).expect(1, &["Tests  1 failed | 1 passed (2)", "3 obsolete"]);
+    assert_eq!(project.read(snapshot), expected);
+    whole(&["test", "-u"]).expect(0, &["2 updated"]);
+    let updated = project.read(snapshot);
+    assert!(!updated.contains("test 10"), "{updated}");
+    project.write(snapshot, &expected);
+    shared(&["test", "-u"]).expect(0, &["2 updated"]);
+    assert_eq!(project.read(snapshot), updated);
+
+    // None are left.
+    project.write(
+        file,
+        &spec("it(\"test 1\", function() end)\nit(\"test 2\", function() end)"),
+    );
+    shared(&["test", "-u"]).expect(0, &["Tests  2 passed (2)"]);
+    assert!(!project.0.join(snapshot).exists());
+}
+
+#[test]
+fn a_simulated_clock_does_not_wait_in_real_time() {
+    if !has_rustudio() {
+        return;
+    }
+    let project = Project::new(
+        "simulated",
+        &[(
+            "src/shared/Slow.spec.luau",
+            &spec(
+                "local started = os.time()\n\
+                 it(\"waits\", function()\n    \
+                     local before = os.clock()\n    \
+                     expect(task.wait(300)).toBeCloseTo(300, 0)\n    \
+                     expect(os.clock() - before).toBeCloseTo(300, 0)\n    \
+                     expect(os.time() - started).toBeGreaterThan(298)\n    \
+                     print(\"it is\", os.time())\n\
+                 end, 400000)\n\
+                 it(\"never yields\", function() while true do end end)",
+            ),
+        )],
+    );
+    let started = SystemTime::now();
+    let run = project.evi(&[
+        "test",
+        "--simulated-fps",
+        "30",
+        "--timeout",
+        "400",
+        "--script-timeout",
+        "2",
+    ]);
+    run.expect(1, &["Script timeout", "Tests  1 failed | 1 passed (2)"]);
+    assert!(started.elapsed().unwrap().as_secs() < 120, "{}", run.text);
+    // It starts at the real time.
+    let time: u64 = run
+        .text
+        .split("it is ")
+        .nth(1)
+        .and_then(|text| text.split_whitespace().next())
+        .and_then(|time| time.parse().ok())
+        .expect("a time");
+    let real = started.duration_since(UNIX_EPOCH).unwrap().as_secs();
+    assert!((real + 298..real + 420).contains(&time), "{time} at {real}");
+
+    // evi remembers how long the tests really take, to share them out by that.
+    project.write(
+        "src/shared/Slow.spec.luau",
+        &spec(
+            "it(\"waits\", function() task.wait(300) end, 400000)\n\
+             it(\"works\", function() for _ = 1, 1e8 do end end)",
+        ),
+    );
+    project.write("evi.toml", "[test]\nsplit = [\"**\"]\nsimulated_fps = 30\n");
+    let run = project.evi(&["test", "--timeout", "400", "--verbose"]);
+    run.expect(0, &["Tests  2 passed (2)"]);
+    assert!(!run.text.contains("evi:mark"), "{}", run.text);
+    let times = fs::read_to_string(project.times("test/simulated")).unwrap();
+    let times: Value = serde_json::from_str(&times).unwrap();
+    let file = times["files"]["src/shared/Slow.spec.luau"]
+        .as_f64()
+        .unwrap();
+    assert!((100.0..120_000.0).contains(&file), "{times}");
+    let blocks = &times["split"]["src/shared/Slow.spec.luau"]["blocks"];
+    assert!(blocks["waits"].as_f64().unwrap() <= file, "{times}");
 }
 
 #[test]

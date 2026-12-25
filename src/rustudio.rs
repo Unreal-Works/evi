@@ -8,14 +8,15 @@
 //! Unlike the tools evi bundles, Rustudio is installed and updated by the user.
 //! evi only discovers it and calls it as a separate program.
 
+use std::collections::BTreeMap;
 use std::env;
 use std::ffi::OsString;
 use std::fs;
-use std::io::{self, Write};
+use std::io::{self, BufRead as _, Read, Write};
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 use std::sync::atomic::{AtomicUsize, Ordering};
-use std::time::{SystemTime, UNIX_EPOCH};
+use std::time::{Instant, SystemTime, UNIX_EPOCH};
 
 use anyhow::{Context, Result, bail};
 use serde::Deserialize;
@@ -25,6 +26,8 @@ use crate::tools::ToolExitError;
 
 /// Environment variable that points evi at a Rustudio binary.
 pub const BIN_ENV: &str = "EVI_RUSTUDIO";
+/// When the simulated clock starts, in seconds since 1970.
+const EPOCH_ENV: &str = "RUSTUDIO_EPOCH";
 
 const EXE_NAME: &str = if cfg!(windows) {
     "rustudio.exe"
@@ -279,6 +282,9 @@ pub struct RunOptions {
     pub render: bool,
     /// Start only the server with no simulated client or player join wait.
     pub server_only: bool,
+    /// Steps a second on a simulated clock, which goes as fast as it can. `None` is
+    /// real time.
+    pub simulated_fps: Option<u32>,
     /// Print Rustudio's own log lines as well as script output.
     pub verbose: bool,
 }
@@ -432,6 +438,10 @@ fn run_args(options: &RunOptions, wrapper: &Path, result: &Path) -> Vec<String> 
     } else {
         args.push("--play-only".to_string());
     }
+    if let Some(fps) = options.simulated_fps {
+        args.push("--fixed-dt".to_string());
+        args.push(format!("{fps}hz"));
+    }
     args.extend([
         if options.render {
             "--headless"
@@ -455,6 +465,8 @@ fn run_args(options: &RunOptions, wrapper: &Path, result: &Path) -> Vec<String> 
 /// What a script run left behind: how it ended and the Output it wrote.
 pub struct ScriptRun {
     pub outcome: RunOutcome,
+    /// When the script printed each of its marks, by number.
+    pub marks: BTreeMap<usize, Instant>,
     output: Vec<OutputLine>,
     script_name: String,
 }
@@ -529,37 +541,76 @@ pub fn run_source(
     )
     .with_context(|| format!("failed to write {}", wrapper.display()))?;
 
-    let output = Command::new(&rustudio.path)
+    let mut command = Command::new(&rustudio.path);
+    if options.simulated_fps.is_some() && env::var_os(EPOCH_ENV).is_none() {
+        // The simulated clock would start on a fixed date.
+        let now = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .unwrap_or_default();
+        command.env(EPOCH_ENV, now.as_secs().to_string());
+    }
+    let child = command
         .args(&config.args)
         .args(run_args(options, &wrapper, &result_path))
         .env("RUSTUDIO_NO_UPDATE_CHECK", "1")
         .stdin(Stdio::null())
-        .output()
-        .with_context(|| format!("failed to run Rustudio at {}", rustudio.path.display()));
+        .stdout(Stdio::null())
+        .stderr(Stdio::piped())
+        .spawn();
+    let finished = child.and_then(|mut child| {
+        let log = watch(child.stderr.take().expect("stderr is piped"));
+        Ok((child.wait()?, log?))
+    });
     let raw = fs::read_to_string(&result_path);
     let _ = fs::remove_dir_all(&work_dir);
-    let output = output?;
+    let (status, (stderr, marks)) = finished
+        .with_context(|| format!("failed to run Rustudio at {}", rustudio.path.display()))?;
 
     let raw = match raw {
         Ok(raw) => raw,
         Err(_) => {
             // No result file means Rustudio stopped before the run finished.
-            eprint!("{}", String::from_utf8_lossy(&output.stderr));
-            bail!(
-                "Rustudio exited with {} without writing a result",
-                output.status
-            );
+            eprint!("{}", String::from_utf8_lossy(&stderr));
+            bail!("Rustudio exited with {status} without writing a result");
         }
     };
-    let result: RunResult =
+    let mut result: RunResult =
         serde_json::from_str(&raw).context("failed to parse Rustudio's run result")?;
+    result
+        .output
+        .retain(|line| mark_in(line.text.as_bytes()).is_none());
 
     let script_name = options.script.display().to_string();
     Ok(ScriptRun {
         outcome: outcome(&result, &script_name),
+        marks,
         output: result.output,
         script_name,
     })
+}
+
+/// Read what Rustudio prints until it exits, and note when each mark came.
+fn watch(stderr: impl Read) -> io::Result<(Vec<u8>, BTreeMap<usize, Instant>)> {
+    let mut stderr = io::BufReader::new(stderr);
+    let mut text = Vec::new();
+    let mut marks = BTreeMap::new();
+    loop {
+        let start = text.len();
+        if stderr.read_until(b'\n', &mut text)? == 0 {
+            return Ok((text, marks));
+        }
+        if let Some(mark) = mark_in(&text[start..]) {
+            marks.insert(mark, Instant::now());
+        }
+    }
+}
+
+/// The number of a line such as `[Server] evi:mark 3  —  harness:12`.
+fn mark_in(line: &[u8]) -> Option<usize> {
+    const MARK: &[u8] = b"evi:mark ";
+    let start = line.windows(MARK.len()).position(|part| part == MARK)? + MARK.len();
+    let number = line[start..].split(|byte| !byte.is_ascii_digit()).next()?;
+    std::str::from_utf8(number).ok()?.parse().ok()
 }
 
 /// Script output, warnings and errors are shown; Rustudio's own status
@@ -797,6 +848,7 @@ mod tests {
             timeout: 30.0,
             render: false,
             server_only: false,
+            simulated_fps: None,
             verbose: false,
         };
         let args = run_args(
@@ -815,6 +867,7 @@ mod tests {
         let server_args = run_args(
             &RunOptions {
                 server_only: true,
+                simulated_fps: Some(30),
                 ..options
             },
             Path::new("/tmp/run.luau"),
@@ -823,6 +876,9 @@ mod tests {
         assert!(server_args.contains(&"--no-ui".to_string()));
         assert!(server_args.contains(&"--play-multi".to_string()));
         assert!(!server_args.contains(&"--play-only".to_string()));
+        assert!(!args.contains(&"--fixed-dt".to_string()));
+        let clock = server_args.iter().position(|arg| arg == "--fixed-dt");
+        assert_eq!(server_args[clock.expect("--fixed-dt") + 1], "30hz");
     }
 
     fn result(json: &str) -> RunResult {
@@ -853,6 +909,15 @@ mod tests {
 
         let timed_out = result(r#"{"ended":"seconds","end_test_value":null,"errors":0}"#);
         assert_eq!(outcome(&timed_out, "s.luau"), RunOutcome::TimedOut);
+    }
+
+    #[test]
+    fn notes_when_marks_come_out() {
+        let log = "Opened\n[Warn] [Server] evi:mark 1  —  harness:1\n[Warn] evi:mark x\n\
+                   [Warn] [Server] evi:mark 12";
+        let (text, marks) = watch(log.as_bytes()).unwrap();
+        assert_eq!(text, log.as_bytes());
+        assert_eq!(marks.keys().copied().collect::<Vec<_>>(), [1, 12]);
     }
 
     #[test]
