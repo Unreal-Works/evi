@@ -20,7 +20,14 @@ function sandbox.load(loadmodule: any, module: ModuleScript): ...any
 			start = string.find(source, "\n", start, true) + 1
 		end
 		local locals = if #entry.names > 0 then `local {table.concat(entry.names, ", ")} = ... ` else ""
-		module.Source = string.sub(source, 1, start - 1) .. locals .. string.sub(source, start)
+		-- Luau keeps the first copy of a function that uses the module's locals for as
+		-- long as the module is loaded, and with it all that a finished test file had.
+		-- It doesn't for locals in a loop.
+		module.Source = string.sub(source, 1, start - 1)
+			.. "repeat "
+			.. locals
+			.. string.sub(source, start)
+			.. "\nuntil true"
 		local loaded, _, cleanup = loadmodule(module)
 		module.Source = source
 		-- It fails for a module that already has as many locals as Luau allows.

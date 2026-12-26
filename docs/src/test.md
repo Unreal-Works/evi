@@ -131,7 +131,14 @@ The rest is in [`evi.toml`](config.md#tests-and-coverage).
 
 evi adds Jest only to the temporary place that it tests, never to the project or to
 `evi build`. If the place already has a Jest, for example from Wally, evi uses that
-one. Tests require `@JestGlobals` either way. `jest` picks another:
+one. Tests require `@JestGlobals` either way.
+
+evi's Jest is version 3.21 with a few
+[fixes](https://github.com/Unreal-Works/evi/tree/master/vendor/jest-roblox/patches) that
+Roblox hasn't released. Without them, `toStrictEqual` fails for equal strings and
+`Vector3`s, for example.
+
+`jest` picks another:
 
 ```toml
 [test]

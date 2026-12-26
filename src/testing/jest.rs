@@ -18,8 +18,8 @@ use crate::testing::sandbox;
 use crate::testing::times::SplitFile;
 use crate::tools::luau_lsp::write_shared;
 
-/// Jest Roblox and its dependencies. vendor/jest-roblox/README.md says how the
-/// file is made and where its contents come from.
+/// Jest Roblox and its dependencies, with the fixes in vendor/jest-roblox/patches.
+/// `mise run bundle-jest` makes the file.
 const BUNDLED: &[u8] = include_bytes!("../../vendor/jest-roblox/jest-roblox.rbxm");
 
 /// The types of Jest's functions, for editors and `evi analyze`.
