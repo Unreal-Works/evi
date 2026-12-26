@@ -3,10 +3,10 @@
 use std::cmp::Ordering;
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::fmt;
-use std::time::Instant;
 
 use serde::Deserialize;
 
+use crate::rustudio::Marks;
 use crate::testing::coverage::Hits;
 
 /// The value the runner ends the test place with.
@@ -63,7 +63,7 @@ where
     })
 }
 
-#[derive(Debug, Deserialize)]
+#[derive(Debug, Clone, Deserialize)]
 pub struct TestFile {
     pub path: String,
     #[serde(default)]
@@ -84,7 +84,7 @@ pub struct TestFile {
 }
 
 /// What one of several workers with the same test file did to its snapshot file.
-#[derive(Debug, Default, Deserialize)]
+#[derive(Debug, Clone, Default, Deserialize)]
 pub struct SnapshotPart {
     pub path: String,
     /// Names of the snapshots that are new or different.
@@ -93,7 +93,7 @@ pub struct SnapshotPart {
     pub unchecked: Vec<String>,
 }
 
-#[derive(Debug, Deserialize)]
+#[derive(Debug, Clone, Deserialize)]
 pub struct Test {
     #[serde(default)]
     pub ancestors: Vec<String>,
@@ -188,8 +188,24 @@ impl TestFile {
         blocks
     }
 
+    /// Replace the times of a run on a simulated clock with about how long everything
+    /// really took. `marks` is when evi saw each of the marks.
+    pub fn use_real_time(&mut self, marks: &Marks) {
+        let times = self
+            .marks
+            .and_then(|(start, end)| Some((marks.get(&start)?, marks.get(&end)?)));
+        let (Some(simulated), Some((start, end))) = (self.duration, times) else {
+            return;
+        };
+        let real = end.duration_since(*start).as_secs_f64() * 1000.0;
+        self.duration = Some(real);
+        for test in &mut self.tests {
+            test.duration = test.duration.map(|time| time * real / simulated.max(1.0));
+        }
+    }
+
     /// Add what another worker ran of the same file.
-    fn join(&mut self, other: TestFile) {
+    pub fn join(&mut self, other: TestFile) {
         let setup = self.setup().max(other.setup());
         self.tests.extend(other.tests);
         self.tests.sort_by_key(|test| test.index);
@@ -316,24 +332,6 @@ fn join_snapshots(
 impl Results {
     pub fn passed(&self) -> bool {
         !self.files.iter().any(TestFile::failed)
-    }
-
-    /// Replace the times of a run on a simulated clock with about how long everything
-    /// really took. `marks` is when evi saw each of the marks.
-    pub fn use_real_time(&mut self, marks: &BTreeMap<usize, Instant>) {
-        for file in &mut self.files {
-            let times = file
-                .marks
-                .and_then(|(start, end)| Some((marks.get(&start)?, marks.get(&end)?)));
-            let (Some(simulated), Some((start, end))) = (file.duration, times) else {
-                continue;
-            };
-            let real = end.duration_since(*start).as_secs_f64() * 1000.0;
-            file.duration = Some(real);
-            for test in &mut file.tests {
-                test.duration = test.duration.map(|time| time * real / simulated.max(1.0));
-            }
-        }
     }
 
     pub fn tests(&self) -> impl Iterator<Item = &Test> {

@@ -11,10 +11,11 @@
 use std::collections::BTreeMap;
 use std::env;
 use std::ffi::OsString;
+use std::fmt;
 use std::fs;
 use std::io::{self, BufRead as _, Read, Write};
 use std::path::{Path, PathBuf};
-use std::process::{Command, Stdio};
+use std::process::{Command, ExitStatus, Stdio};
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::time::{Instant, SystemTime, UNIX_EPOCH};
 
@@ -462,11 +463,33 @@ fn run_args(options: &RunOptions, wrapper: &Path, result: &Path) -> Vec<String> 
     args
 }
 
+/// When the script printed each of its marks, by number.
+pub type Marks = BTreeMap<usize, Instant>;
+
+/// Rustudio stopped before the run finished.
+#[derive(Debug)]
+pub struct Crash {
+    status: ExitStatus,
+    /// What it printed until then.
+    pub log: String,
+}
+
+impl fmt::Display for Crash {
+    fn fmt(&self, f: &mut fmt::Formatter) -> fmt::Result {
+        write!(
+            f,
+            "Rustudio exited with {} without writing a result",
+            self.status
+        )
+    }
+}
+
+impl std::error::Error for Crash {}
+
 /// What a script run left behind: how it ended and the Output it wrote.
 pub struct ScriptRun {
     pub outcome: RunOutcome,
-    /// When the script printed each of its marks, by number.
-    pub marks: BTreeMap<usize, Instant>,
+    pub marks: Marks,
     output: Vec<OutputLine>,
     script_name: String,
 }
@@ -513,17 +536,25 @@ impl ScriptRun {
 pub fn run_script(config: &RustudioConfig, options: &RunOptions) -> Result<RunOutcome> {
     let source = fs::read_to_string(&options.script)
         .with_context(|| format!("failed to read {}", options.script.display()))?;
-    let run = run_source(config, options, &source)?;
+    let run = run_source(config, options, &source, |_, _| {}).inspect_err(|err| {
+        if let Some(crash) = err.downcast_ref::<Crash>() {
+            eprint!("{}", crash.log);
+        }
+    })?;
     run.print_output(options.verbose);
     Ok(run.outcome)
 }
 
 /// Like [`run_script`], with the script's source given directly.
 /// `options.script` only names it in the output.
+///
+/// `on_live` gets what the script warns about after `evi:live`, as soon as it does, and
+/// the marks until then. That stays out of the output.
 pub fn run_source(
     config: &RustudioConfig,
     options: &RunOptions,
     source: &str,
+    on_live: impl FnMut(&str, &Marks),
 ) -> Result<ScriptRun> {
     let rustudio = discover(config)?;
     tracing::debug!(
@@ -558,7 +589,7 @@ pub fn run_source(
         .stderr(Stdio::piped())
         .spawn();
     let finished = child.and_then(|mut child| {
-        let log = watch(child.stderr.take().expect("stderr is piped"));
+        let log = watch(child.stderr.take().expect("stderr is piped"), on_live);
         Ok((child.wait()?, log?))
     });
     let raw = fs::read_to_string(&result_path);
@@ -569,16 +600,15 @@ pub fn run_source(
     let raw = match raw {
         Ok(raw) => raw,
         Err(_) => {
-            // No result file means Rustudio stopped before the run finished.
-            eprint!("{}", String::from_utf8_lossy(&stderr));
-            bail!("Rustudio exited with {status} without writing a result");
+            let log = String::from_utf8_lossy(&stderr).into_owned();
+            return Err(Crash { status, log }.into());
         }
     };
     let mut result: RunResult =
         serde_json::from_str(&raw).context("failed to parse Rustudio's run result")?;
     result
         .output
-        .retain(|line| mark_in(line.text.as_bytes()).is_none());
+        .retain(|line| mark_in(line.text.as_bytes()).is_none() && live_in(&line.text).is_none());
 
     let script_name = options.script.display().to_string();
     Ok(ScriptRun {
@@ -590,7 +620,7 @@ pub fn run_source(
 }
 
 /// Read what Rustudio prints until it exits, and note when each mark came.
-fn watch(stderr: impl Read) -> io::Result<(Vec<u8>, BTreeMap<usize, Instant>)> {
+fn watch(stderr: impl Read, mut on_live: impl FnMut(&str, &Marks)) -> io::Result<(Vec<u8>, Marks)> {
     let mut stderr = io::BufReader::new(stderr);
     let mut text = Vec::new();
     let mut marks = BTreeMap::new();
@@ -601,8 +631,17 @@ fn watch(stderr: impl Read) -> io::Result<(Vec<u8>, BTreeMap<usize, Instant>)> {
         }
         if let Some(mark) = mark_in(&text[start..]) {
             marks.insert(mark, Instant::now());
+        } else if let Some(live) = live_in(&String::from_utf8_lossy(&text[start..])) {
+            on_live(live, &marks);
+            text.truncate(start);
         }
     }
+}
+
+/// What a line such as `[Server] evi:live {}  —  harness:12` has for evi.
+fn live_in(line: &str) -> Option<&str> {
+    let (_, rest) = line.split_once("[Server] evi:live ")?;
+    Some(rest.rsplit_once("  —  ").map_or(rest, |(live, _)| live))
 }
 
 /// The number of a line such as `[Server] evi:mark 3  —  harness:12`.
@@ -915,9 +954,24 @@ mod tests {
     fn notes_when_marks_come_out() {
         let log = "Opened\n[Warn] [Server] evi:mark 1  —  harness:1\n[Warn] evi:mark x\n\
                    [Warn] [Server] evi:mark 12";
-        let (text, marks) = watch(log.as_bytes()).unwrap();
+        let (text, marks) = watch(log.as_bytes(), |_, _| panic!("nothing live")).unwrap();
         assert_eq!(text, log.as_bytes());
         assert_eq!(marks.keys().copied().collect::<Vec<_>>(), [1, 12]);
+    }
+
+    #[test]
+    fn passes_on_live_lines_with_the_marks_before_them() {
+        let log = "[Warn] [Server] evi:mark 1  —  harness:1\n[Warn] [Server] careful\n\
+                   [Warn] [Server] evi:live {\"a — b\":1}  —  harness:1\n\
+                   [Warn] [Server] evi:mark 2\n";
+        let mut live = Vec::new();
+        let (text, _) = watch(log.as_bytes(), |line, marks| {
+            live.push((line.to_string(), marks.len()));
+        })
+        .unwrap();
+        assert_eq!(live, [("{\"a — b\":1}".to_string(), 1)]);
+        let text = String::from_utf8(text).unwrap();
+        assert!(!text.contains("evi:live") && text.contains("careful"));
     }
 
     #[test]
