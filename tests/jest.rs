@@ -2,8 +2,9 @@
 //! one these tests do nothing, unless EVI_REQUIRE_RUSTUDIO is set.
 
 use std::fs;
+use std::io::{BufRead as _, BufReader};
 use std::path::{Path, PathBuf};
-use std::process::{Command, Output};
+use std::process::{Command, Output, Stdio};
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::time::{SystemTime, UNIX_EPOCH};
 
@@ -103,8 +104,14 @@ impl Project {
         self.evi_with(args, ("NO_COLOR", "1"))
     }
 
-    fn evi_with(&self, args: &[&str], (name, value): (&str, &str)) -> Run {
-        let output = Command::new(env!("CARGO_BIN_EXE_evi"))
+    fn evi_with(&self, args: &[&str], variable: (&str, &str)) -> Run {
+        let output = self.command(args, variable).output().expect("run evi");
+        Run::from(output)
+    }
+
+    fn command(&self, args: &[&str], (name, value): (&str, &str)) -> Command {
+        let mut command = Command::new(env!("CARGO_BIN_EXE_evi"));
+        command
             .env("EVI_SKIP_LAUNCHER", "1")
             .args(args)
             .current_dir(&self.0)
@@ -112,10 +119,8 @@ impl Project {
             .env_remove("CLICOLOR_FORCE")
             .env(name, value)
             .env_remove("CI")
-            .env("XDG_CACHE_HOME", self.cache())
-            .output()
-            .expect("run evi");
-        Run::from(output)
+            .env("XDG_CACHE_HOME", self.cache());
+        command
     }
 }
 
@@ -873,13 +878,10 @@ fn parallel_workers_merge_results_coverage_and_snapshots() {
             "Ops.luau  |     100 |",
         ],
     );
-    let alpha_pos = run.text.find("src/shared/Alpha.spec.luau").unwrap();
-    let beta_pos = run.text.find("src/shared/Beta.spec.luau").unwrap();
-    assert!(
-        alpha_pos < beta_pos,
-        "files should stay sorted:\n{}",
-        run.text
-    );
+    // In the order that they were done in.
+    for file in ["src/shared/Alpha.spec.luau", "src/shared/Beta.spec.luau"] {
+        assert_eq!(run.text.matches(file).count(), 1, "{}", run.text);
+    }
     assert!(
         project
             .read("src/shared/__snapshots__/Alpha.spec.snap.luau")
@@ -1296,6 +1298,81 @@ fn a_simulated_clock_does_not_wait_in_real_time() {
     assert!((100.0..120_000.0).contains(&file), "{times}");
     let blocks = &times["split"]["src/shared/Slow.spec.luau"]["blocks"];
     assert!(blocks["waits"].as_f64().unwrap() <= file, "{times}");
+}
+
+#[test]
+fn files_are_listed_as_soon_as_they_are_done() {
+    if !has_rustudio() {
+        return;
+    }
+    let slow = "it(\"waits\", function() task.wait(4) end)";
+    let project = Project::new(
+        "live",
+        &[
+            (
+                "src/shared/Fast.spec.luau",
+                &spec("it(\"runs\", function() end)"),
+            ),
+            ("src/shared/Slow.spec.luau", &spec(slow)),
+        ],
+    );
+    let mut evi = project
+        .command(&["test", "-j", "2"], ("NO_COLOR", "1"))
+        .stdout(Stdio::piped())
+        .spawn()
+        .expect("run evi");
+    let mut lines = BufReader::new(evi.stdout.take().expect("stdout is piped")).lines();
+    let mut next = || lines.next().expect("more output").expect("read output");
+    let start: Vec<String> = (0..3).map(|_| next()).collect();
+    assert!(
+        start[2].starts_with(" ✓ src/shared/Fast.spec.luau (1 test"),
+        "{start:?}"
+    );
+    assert!(
+        evi.try_wait().expect("wait for evi").is_none(),
+        "it is over"
+    );
+    let rest: String = std::iter::from_fn(|| lines.next()?.ok())
+        .map(|line| line + "\n")
+        .collect();
+    assert!(evi.wait().expect("wait for evi").success(), "{rest}");
+    assert!(rest.starts_with(" ✓ src/shared/Slow.spec.luau"), "{rest}");
+    assert!(rest.contains("Tests  2 passed (2)"), "{rest}");
+    assert!(!rest.contains("Fast.spec.luau"), "{rest}");
+    assert!(
+        !rest.contains("evi:live") && !rest.contains('\x1b'),
+        "{rest}"
+    );
+}
+
+#[test]
+fn a_run_that_gets_stuck_keeps_the_files_before() {
+    if !has_rustudio() {
+        return;
+    }
+    let project = Project::new(
+        "stuck-later",
+        &[
+            (
+                "src/shared/Fails.spec.luau",
+                &spec("it(\"fails\", function() expect(1).toBe(2) end)"),
+            ),
+            (
+                "src/shared/Stuck.spec.luau",
+                &spec("it(\"waits\", function() task.wait(60) end, 60000)"),
+            ),
+        ],
+    );
+    project.evi(&["test", "-j", "1", "--timeout", "3"]).expect(
+        1,
+        &[
+            " ❯ src/shared/Fails.spec.luau (1 test | 1 failed",
+            "src/shared/Fails.spec.luau > fails",
+            "Expected: 2",
+            "Tests  1 failed (1)",
+            "src/shared/Stuck.spec.luau > waits was still running",
+        ],
+    );
 }
 
 #[test]

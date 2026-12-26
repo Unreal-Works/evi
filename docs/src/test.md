@@ -38,6 +38,15 @@ a small project to try it on.
 [examples/demo](https://github.com/Unreal-Works/evi/tree/master/examples/demo) is a full
 game that uses it. Run `evi sync` there first to install its packages.
 
+## Results while it runs
+
+Each file is listed as soon as it is done. In a terminal, the files that are still
+running follow below, with how many of their tests are over and any test that takes
+longer than a second.
+
+What went wrong comes at the end, below what the game printed. If the run gets stuck or
+Rustudio crashes, the files that were done by then still count.
+
 ## Snapshots
 
 `toMatchSnapshot` writes its snapshots to `__snapshots__` next to the test. Commit

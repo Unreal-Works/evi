@@ -72,14 +72,19 @@ type Split = {
 	owners: { [string]: number },
 	-- Takes the blocks that evi doesn't know yet, such as new ones.
 	first: number,
+	-- How many workers have a part.
+	count: number,
 }
 -- The test files that several workers run a part of.
 local splits: { [string]: Split } = {}
+-- How many test files there are, for all workers together.
+local fileCount: number?
 
 -- Every worker finds all test files, and then keeps its own share of them. The
 -- shares fit together, because all workers split the same list the same way: what
 -- takes longest first, each to whoever gets done with it first.
 _G.__EVI_TEST_SHARE = function(tests: { { path: string, script: ModuleScript } })
+	fileCount = #tests
 	if not worker then
 		return tests
 	end
@@ -144,13 +149,13 @@ _G.__EVI_TEST_SHARE = function(tests: { { path: string, script: ModuleScript } }
 		if with[worker.index] then
 			table.insert(share, test)
 		end
-		local first = next(with) :: number
-		local alone = next(with, first) == nil
-		if not alone then
-			for other in with do
-				first = math.min(first, other)
-			end
-			splits[test.path] = { owners = blocks[test.path], first = first }
+		local first, count = math.huge, 0
+		for other in with do
+			first = math.min(first, other)
+			count += 1
+		end
+		if count > 1 then
+			splits[test.path] = { owners = blocks[test.path], first = first, count = count }
 		end
 	end
 	return share
@@ -518,6 +523,163 @@ local function describe(err: any): string
 	return tostring(err)
 end
 
+-- What evi gets to know about a test file. Nil if none of its tests were for this worker.
+local function resultsOf(file: any): any
+	local part = parts[file.testFilePath]
+	-- Jest finds it wrong that there are no tests.
+	if part and part.empty then
+		return nil
+	end
+	local tests = {}
+	for index, test in file.testResults or {} do
+		local place = if part then part.tests[index] else nil
+		table.insert(tests, {
+			index = if place then place.index else nil,
+			block = if place then place.block else nil,
+			ancestors = test.ancestorTitles,
+			title = test.title,
+			status = test.status,
+			duration = test.duration,
+			failures = test.failureMessages,
+		})
+	end
+	return {
+		path = file.testFilePath,
+		project = if file.displayName then file.displayName.name else nil,
+		-- Set when the file itself failed to load or run.
+		error = if file.testExecError then file.failureMessage or describe(file.testExecError) else nil,
+		duration = if file.perfStats then file.perfStats.runtime else nil,
+		tests = tests,
+		marks = marksOf[file.testFilePath],
+		snapshots = if part then part.snapshots else nil,
+	}
+end
+
+-- JSONEncode rejects strings that aren't valid UTF-8, which a test title or a
+-- received value may well be.
+local function toValidUtf8(value: any): any
+	if type(value) == "string" then
+		local _, invalid = utf8.len(value)
+		while invalid do
+			-- selene: allow(bad_string_escape)
+			value = string.sub(value, 1, invalid - 1) .. "\u{FFFD}" .. string.sub(value, invalid + 1)
+			_, invalid = utf8.len(value)
+		end
+		return value
+	elseif type(value) == "table" then
+		local copy = {}
+		for key, child in value do
+			copy[toValidUtf8(key)] = toValidUtf8(child)
+		end
+		return copy
+	end
+	return value
+end
+
+local function encode(value: any): string
+	local ok, json = pcall(HttpService.JSONEncode, HttpService, value)
+	return if ok then json else HttpService:JSONEncode(toValidUtf8(value))
+end
+
+-- Rustudio keeps a limited number of lines, and the game's own output needs them too.
+local LIVE_INTERVAL = 0.2
+
+-- What happened since evi last heard from this worker.
+local live = {
+	files = {} :: { any },
+	tests = {} :: { any },
+	-- Set while there is something to tell.
+	changed = false,
+	-- The last known `running`, and its test.
+	file = running,
+	test = nil :: any,
+	-- `running` for a file that is over.
+	over = nil :: any,
+	-- The number of tests in the running file, once it has loaded.
+	count = nil :: number?,
+	last = 0,
+}
+-- Tells the tests of the running file apart. One that is retried has several results.
+local numbers: { [any]: number } = {}
+local numbered = 0
+
+-- Lets evi show results before the run is over. Rustudio passes on warnings at the end
+-- of each step.
+local function report()
+	local isRunning = running ~= live.over
+	warn("evi:live " .. encode({
+		total = fileCount,
+		done = live.files,
+		file = if isRunning then running.file else nil,
+		count = if isRunning then live.count else nil,
+		tests = live.tests,
+		test = if isRunning then running.test else nil,
+	}))
+	live.files, live.tests = {}, {}
+	live.file, live.test = running, running.test
+	live.changed = false
+	live.last = os.clock()
+end
+
+RunService.Heartbeat:Connect(function()
+	local changed = live.changed or live.file ~= running or live.test ~= running.test
+	if #live.files > 0 or changed and os.clock() - live.last >= LIVE_INTERVAL then
+		report()
+	end
+end)
+
+-- selene: allow(global_usage)
+_G.__EVI_TEST_LIVE = {
+	-- Called when Jest has loaded a file and is about to run its tests.
+	loaded = function(root: any)
+		live.count = countTests(root)
+		live.changed = true
+	end,
+	-- Called for everything that happens in a file.
+	event = function(_self: any, event: any)
+		local name, test = event.name, event.test
+		if name ~= "test_done" and name ~= "test_skip" and name ~= "test_todo" then
+			return
+		end
+		if not numbers[test] then
+			numbered += 1
+			numbers[test] = numbered
+		end
+		local titles = titlesOf(test)
+		local title = table.remove(titles)
+		table.insert(live.tests, {
+			index = numbers[test],
+			ancestors = titles,
+			title = title,
+			status = if name == "test_skip"
+				then "skipped"
+				elseif name == "test_todo" then "todo"
+				elseif #test.errors > 0 then "failed"
+				else "passed",
+			duration = test.duration,
+		})
+		live.changed = true
+	end,
+	-- Called with what tells Jest's reporters about each file.
+	watch = function(dispatcher: any)
+		local onTestFileResult = dispatcher.default.onTestFileResult
+		dispatcher.default.onTestFileResult = function(self, test, result, ...)
+			local split = splits[result.testFilePath]
+			table.insert(live.files, {
+				path = result.testFilePath,
+				parts = if split then split.count else 1,
+				results = resultsOf(result),
+			})
+			live.over = running
+			live.tests, live.count = {}, nil
+			table.clear(numbers)
+			numbered = 0
+			return onTestFileResult(self, test, result, ...)
+		end
+		return dispatcher
+	end,
+}
+
 local function keys(set: { [string]: boolean }): { string }
 	local list = {}
 	for key in set do
@@ -546,35 +708,8 @@ local function run()
 		:expect().results
 
 	local files = {}
-	for _, file in results.testResults do
-		local part = parts[file.testFilePath]
-		-- Jest finds it wrong that there are no tests.
-		if part and part.empty then
-			continue
-		end
-		local tests = {}
-		for index, test in file.testResults or {} do
-			local place = if part then part.tests[index] else nil
-			table.insert(tests, {
-				index = if place then place.index else nil,
-				block = if place then place.block else nil,
-				ancestors = test.ancestorTitles,
-				title = test.title,
-				status = test.status,
-				duration = test.duration,
-				failures = test.failureMessages,
-			})
-		end
-		table.insert(files, {
-			path = file.testFilePath,
-			project = if file.displayName then file.displayName.name else nil,
-			-- Set when the file itself failed to load or run.
-			error = if file.testExecError then file.failureMessage or describe(file.testExecError) else nil,
-			duration = if file.perfStats then file.perfStats.runtime else nil,
-			tests = tests,
-			marks = marksOf[file.testFilePath],
-			snapshots = if part then part.snapshots else nil,
-		})
+	for _, result in results.testResults do
+		table.insert(files, resultsOf(result))
 	end
 
 	local snapshot = results.snapshot or {}
@@ -595,38 +730,15 @@ local function run()
 	}
 end
 
--- JSONEncode rejects strings that aren't valid UTF-8, which a test title or a
--- received value may well be.
-local function toValidUtf8(value: any): any
-	if type(value) == "string" then
-		local _, invalid = utf8.len(value)
-		while invalid do
-			-- selene: allow(bad_string_escape)
-			value = string.sub(value, 1, invalid - 1) .. "\u{FFFD}" .. string.sub(value, invalid + 1)
-			_, invalid = utf8.len(value)
-		end
-		return value
-	elseif type(value) == "table" then
-		local copy = {}
-		for key, child in value do
-			copy[toValidUtf8(key)] = toValidUtf8(child)
-		end
-		return copy
-	end
-	return value
-end
-
 local timeout = task.delay(options.timeout, function()
-	StudioTestService:EndTest(HttpService:JSONEncode(toValidUtf8({ timedOut = running })))
+	report()
+	StudioTestService:EndTest(encode({ timedOut = running }))
 end)
 
 local ok, result = pcall(run)
-local report = if ok then { results = result } else { error = describe(result) }
-local encoded, json = pcall(HttpService.JSONEncode, HttpService, report)
-if not encoded then
-	json = HttpService:JSONEncode(toValidUtf8(report))
-end
+local json = encode(if ok then { results = result } else { error = describe(result) })
 task.cancel(timeout)
+report()
 StudioTestService:EndTest(json)
 -- Rustudio doesn't stop right away, and when a script ends the run twice, the last
 -- value can win. evi does so for a script that returns, so this one never does.

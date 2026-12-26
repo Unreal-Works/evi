@@ -409,6 +409,8 @@ fn patch_place_dom(
                     source_updates.push((id, patch_run_test(source)));
                 } else if name == "utils" && source.contains("exports.callAsyncCircusFn = ") {
                     source_updates.push((id, wrap_call_async_circus(source)));
+                } else if name == "ReporterDispatcher" && source.contains(":onTestFileResult(") {
+                    source_updates.push((id, watch_results(source)));
                 } else if name == "SearchSource" && source.contains("local function getAllFiles(") {
                     source_updates.push((id, patch_search_source(source)));
                 } else if name == "runJest" && source.contains(ALL_TESTS_FOUND) {
@@ -575,6 +577,14 @@ fn split_tests(source: &str) -> String {
     )
 }
 
+/// Let the runner know when a test file is done.
+fn watch_results(source: &str) -> String {
+    format!(
+        "local dispatcher = (function() {source}\nend)()\n\
+         return _G.__EVI_TEST_LIVE.watch(dispatcher)\n"
+    )
+}
+
 /// What lets several workers share a test file, see runner.luau: the module to change,
 /// the code in it and what goes there instead.
 const SPLIT_PATCHES: &[(&str, &str, &str)] = &[
@@ -582,13 +592,14 @@ const SPLIT_PATCHES: &[(&str, &str, &str)] = &[
     (
         "run",
         "_runTestsForDescribeBlock(rootDescribeBlock):expect()",
-        "_G.__EVI_TEST_SELECT(rootDescribeBlock) _runTestsForDescribeBlock(rootDescribeBlock):expect()",
+        "_G.__EVI_TEST_SELECT(rootDescribeBlock) _G.__EVI_TEST_LIVE.loaded(rootDescribeBlock) \
+         _runTestsForDescribeBlock(rootDescribeBlock):expect()",
     ),
     // When its snapshots are loaded.
     (
         "jestAdapterInit",
         "return { globals = globalsObject, snapshotState = snapshotState }",
-        "_G.__EVI_TEST_SNAPSHOTS.loaded(snapshotState) \
+        "_G.__EVI_TEST_SNAPSHOTS.loaded(snapshotState) addEventHandler(_G.__EVI_TEST_LIVE.event) \
          return { globals = globalsObject, snapshotState = snapshotState }",
     ),
     // Before they are written.

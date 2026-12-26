@@ -7,6 +7,7 @@
 pub mod coverage;
 mod highlight;
 pub mod jest;
+mod live;
 mod output;
 pub mod place;
 mod results;
@@ -18,6 +19,7 @@ use std::collections::{BTreeMap, HashMap};
 use std::fs;
 use std::io::{self, Write as _};
 use std::path::{Path, PathBuf};
+use std::sync::mpsc;
 use std::thread;
 use std::time::Instant;
 
@@ -26,8 +28,9 @@ use anyhow::{Context, Result, anyhow, bail};
 use crate::commands;
 use crate::config::EviConfig;
 use crate::diagnostics::{Severity, emit_message};
-use crate::rustudio::{self, RunOptions, RunOutcome, ScriptRun, Side};
+use crate::rustudio::{self, Crash, RunOptions, RunOutcome, ScriptRun, Side};
 use crate::testing::jest::{Choice, RunnerOptions};
+use crate::testing::live::Live;
 use crate::testing::output::Timing;
 use crate::testing::place::Place;
 use crate::testing::results::{Report, Results};
@@ -188,16 +191,24 @@ pub fn run(config: &EviConfig, args: &TestArgs) -> Result<()> {
         simulated_fps: settings.simulated_fps,
         verbose: args.verbose,
     };
-    let (results, problems) = run_workers(
+    let live = Live::new(workers, args.verbose, started);
+    let (results, problems, game_output) = run_workers(
         config,
         &run_options,
         workers,
         &file_order,
         settings.timeout,
         args.update_snapshot,
-        args.verbose,
+        &live,
     );
     let rustudio = started.elapsed() - build;
+    let listed = live.finish(&results);
+    if !game_output.is_empty() {
+        if listed {
+            println!();
+        }
+        output::print_game_output(&game_output);
+    }
 
     // Without a worker's results, a file that it had a part of looks shorter than it is.
     if args.test_name_pattern.is_none() && problems.is_empty() {
@@ -226,7 +237,7 @@ pub fn run(config: &EviConfig, args: &TestArgs) -> Result<()> {
         rustudio,
         workers,
     };
-    output::print(&results, &names, args.verbose, timing);
+    output::print(&results, &names, timing);
 
     let mut failed = !results.passed();
     // The other workers got through their tests.
@@ -305,8 +316,11 @@ fn build_place(
     Ok(place)
 }
 
+/// Lines of the game's Output with their level.
+type GameOutput = Vec<(String, String)>;
+
 /// Run the tests, and return the results together with what kept a worker from
-/// having any.
+/// having any, and what the game printed.
 fn run_workers(
     config: &EviConfig,
     options: &RunOptions,
@@ -314,30 +328,40 @@ fn run_workers(
     file_order: &HashMap<String, usize>,
     timeout: f32,
     update_snapshot: bool,
-    verbose: bool,
-) -> (Results, Vec<String>) {
+    live: &Live,
+) -> (Results, Vec<String>, GameOutput) {
     tracing::debug!(workers, "running tests");
     let runs: Vec<Result<ScriptRun>> = thread::scope(|scope| {
         let handles: Vec<_> = (1..=workers)
             .map(|index| {
                 let source = worker_source(index, workers);
-                scope.spawn(move || rustudio::run_source(&config.rustudio, options, &source))
+                scope.spawn(move || {
+                    let on_live = |update: &str, marks: &_| live.update(index - 1, update, marks);
+                    let run = rustudio::run_source(&config.rustudio, options, &source, on_live);
+                    live.worker_over(index - 1);
+                    run
+                })
             })
             .collect();
-        handles
+        let (running, over) = mpsc::channel::<()>();
+        scope.spawn(move || live.redraw_until(&over));
+        let runs = handles
             .into_iter()
             .map(|handle| {
                 handle
                     .join()
                     .map_err(|_| anyhow!("a test worker panicked"))?
             })
-            .collect()
+            .collect();
+        drop(running);
+        runs
     });
 
     let mut parts = Vec::with_capacity(runs.len());
     let mut problems = Vec::new();
-    for run in runs {
-        match run.and_then(|run| finish_worker(run, timeout, verbose)) {
+    let mut game_output = Vec::new();
+    for (index, run) in runs.into_iter().enumerate() {
+        match run.and_then(|run| finish_worker(run, timeout, options.verbose, &mut game_output)) {
             Ok(results) => parts.push(results),
             Err(err) => {
                 // Workers tend to have the same problem.
@@ -345,11 +369,25 @@ fn run_workers(
                 if !problems.contains(&problem) {
                     problems.push(problem);
                 }
+                if let Some(crash) = err.downcast_ref::<Crash>() {
+                    let lines = crash.log.lines();
+                    game_output.extend(lines.map(|line| (String::new(), line.to_string())));
+                }
+                // It may have got through some of its files.
+                let mut files = live.files_of(index);
+                for file in &mut files {
+                    // The text that Jest would have written is lost.
+                    file.snapshots = None;
+                }
+                parts.push(Results {
+                    files,
+                    ..Results::default()
+                });
             }
         }
     }
     let results = Results::merge(parts, file_order, update_snapshot, &mut problems);
-    (results, problems)
+    (results, problems, game_output)
 }
 
 /// The runner for one of several workers. Errors in it keep their line numbers.
@@ -360,7 +398,12 @@ fn worker_source(index: usize, workers: usize) -> String {
     format!("_G.__EVI_TEST_WORKER = {{ index = {index}, count = {workers} }} {RUNNER}")
 }
 
-fn finish_worker(mut run: ScriptRun, timeout: f32, verbose: bool) -> Result<Results> {
+fn finish_worker(
+    mut run: ScriptRun,
+    timeout: f32,
+    verbose: bool,
+    game_output: &mut GameOutput,
+) -> Result<Results> {
     run.map_output(output::clean_output);
     let report = match &run.outcome {
         RunOutcome::EndedByScript(value) => serde_json::from_str(value)
@@ -372,13 +415,17 @@ fn finish_worker(mut run: ScriptRun, timeout: f32, verbose: bool) -> Result<Resu
         }
     };
     let has_results = matches!(report, Ok(Report::Results(_)));
-    output::print_game_output(run.output(verbose).filter(|(_, text)| {
-        // The results say which test it was.
-        verbose || !has_results || !output::is_stopped_test(text)
-    }));
+    game_output.extend(
+        run.output(verbose)
+            // The results say which test it was.
+            .filter(|(_, text)| verbose || !has_results || !output::is_stopped_test(text))
+            .map(|(level, text)| (level.to_string(), text)),
+    );
     match report? {
         Report::Results(mut results) => {
-            results.use_real_time(&run.marks);
+            for file in &mut results.files {
+                file.use_real_time(&run.marks);
+            }
             Ok(results)
         }
         Report::Error(message) => bail!("Jest could not run: {}", style::strip_ansi(&message)),
