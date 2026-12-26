@@ -47,27 +47,21 @@ pub fn print_header(coverage: bool) {
 }
 
 /// Print what the game wrote to the Output, as pairs of a level and a line.
-pub fn print_game_output<'a>(lines: impl IntoIterator<Item = (&'a str, String)>) {
+pub fn print_game_output(lines: &[(String, String)]) {
     let style = Style::stdout();
-    let mut any = false;
     for (level, text) in lines {
-        any = true;
-        match level {
+        match level.as_str() {
             "error" => println!("{} {}", style.failed("ERROR"), style.red(text)),
             "warning" => println!("{} {}", style.pending(" WARN"), style.yellow(text)),
             _ => println!("{text}"),
         }
     }
-    if any {
-        println!();
-    }
 }
 
-/// Print every test file, then each failure with its code, then the totals.
+/// Print each failure with its code, then the totals. The files are there already.
 /// `names` maps the names Luau uses for modules in errors to their files.
-pub fn print(results: &Results, names: &HashMap<String, String>, verbose: bool, timing: Timing) {
+pub fn print(results: &Results, names: &HashMap<String, String>, timing: Timing) {
     let style = Style::stdout();
-    print!("{}", listing(results, &style, verbose));
     let _ = io::stdout().flush();
     if !results.passed() {
         eprint!(
@@ -91,9 +85,9 @@ enum Item<'a> {
 }
 
 impl<'a> Group<'a> {
-    fn of(file: &'a TestFile) -> Self {
+    fn of(tests: &'a [Test]) -> Self {
         let mut root = Self::default();
-        for test in &file.tests {
+        for test in tests {
             let mut group = &mut root;
             for ancestor in &test.ancestors {
                 group = group.child(ancestor);
@@ -205,40 +199,45 @@ fn test_line(test: &Test, style: &Style) -> String {
 }
 
 /// Titles can hold anything, but each gets one line.
-fn one_line(title: &str) -> String {
+pub fn one_line(title: &str) -> String {
     title.split_whitespace().collect::<Vec<_>>().join(" ")
 }
 
-fn listing(results: &Results, style: &Style, verbose: bool) -> String {
+/// A test file, and its tests if any of them failed or `every_test` is set.
+pub fn listing(file: &TestFile, style: &Style, every_test: bool) -> String {
     let mut out = String::new();
-    let every_test = verbose || results.files.len() == 1;
-    for file in &results.files {
-        let tests = Group::of(file);
-        let path = style.path(&file.path);
-        let name = if file.error.is_some() {
-            format!("{} {path}", style.red("✗"))
-        } else if file.failed() {
-            style.red(format_args!("❯ {}", file.path))
-        } else if file.skipped() {
-            format!("{} {path}", style.yellow("↓"))
-        } else {
-            format!("{} {path}", style.green("✓"))
-        };
-        let project = match &file.project {
-            Some(project) if style.color => style.project_badge(format_args!(" {project} ")) + " ",
-            Some(project) => format!("[{project}] "),
-            None => String::new(),
-        };
-        let counts = if file.error.is_some() && file.tests.is_empty() {
-            style.red("(could not run)")
-        } else {
-            tests.counts(style, file.duration)
-        };
-        let _ = writeln!(out, " {project}{name} {counts}");
-        if every_test || file.failed() {
-            tests.write(&mut out, style, 1, every_test);
-        }
+    let tests = Group::of(&file.tests);
+    let path = style.path(&file.path);
+    let name = if file.error.is_some() {
+        format!("{} {path}", style.red("✗"))
+    } else if file.failed() {
+        style.red(format_args!("❯ {}", file.path))
+    } else if file.skipped() {
+        format!("{} {path}", style.yellow("↓"))
+    } else {
+        format!("{} {path}", style.green("✓"))
+    };
+    let project = match &file.project {
+        Some(project) if style.color => style.project_badge(format_args!(" {project} ")) + " ",
+        Some(project) => format!("[{project}] "),
+        None => String::new(),
+    };
+    let counts = if file.error.is_some() && file.tests.is_empty() {
+        style.red("(could not run)")
+    } else {
+        tests.counts(style, file.duration)
+    };
+    let _ = writeln!(out, " {project}{name} {counts}");
+    if every_test || file.failed() {
+        tests.write(&mut out, style, 1, every_test);
     }
+    out
+}
+
+/// The tests of a file that is still running.
+pub fn listing_so_far(tests: &[Test], style: &Style) -> String {
+    let mut out = String::new();
+    Group::of(tests).write(&mut out, style, 1, true);
     out
 }
 
@@ -557,33 +556,98 @@ fn dedent(lines: &[String]) -> Vec<String> {
         .collect()
 }
 
-fn totals(results: &Results, style: &Style, timing: Timing) -> String {
-    let row =
-        |label: &str, value: String| format!("{}  {value}", style.dim(format_args!("{label:>11}")));
-    let counts = |counts: &[(usize, &str)]| {
-        let total: usize = counts.iter().map(|(count, _)| count).sum();
-        let mut parts: Vec<String> = counts
-            .iter()
-            .filter(|(count, _)| *count > 0)
-            .map(|(count, word)| {
-                let text = format!("{count} {word}");
-                match *word {
-                    "failed" => style.failed(text),
-                    "passed" | "written" | "updated" => style.passed(text),
-                    _ => style.pending(text),
-                }
-            })
-            .collect();
-        if parts.is_empty() {
-            parts.push(style.dim("none"));
-        }
-        format!(
-            "{} {}",
-            parts.join(" | "),
-            style.dim(format_args!("({total})"))
-        )
-    };
+fn row(label: &str, value: String, style: &Style) -> String {
+    format!("{}  {value}", style.dim(format_args!("{label:>11}")))
+}
 
+/// `2 failed | 5 passed (7)`. The total is left out while nobody knows it.
+fn counts(counts: &[(usize, &str)], total: Option<usize>, style: &Style) -> String {
+    let mut parts: Vec<String> = counts
+        .iter()
+        .filter(|(count, _)| *count > 0)
+        .map(|(count, word)| {
+            let text = format!("{count} {word}");
+            match *word {
+                "failed" => style.failed(text),
+                "passed" | "written" | "updated" => style.passed(text),
+                _ => style.pending(text),
+            }
+        })
+        .collect();
+    if parts.is_empty() {
+        parts.push(style.dim("none"));
+    }
+    let mut out = parts.join(" | ");
+    if let Some(total) = total {
+        out += " ";
+        out += &style.dim(format_args!("({total})"));
+    }
+    out
+}
+
+/// How many files and tests ended in which way.
+#[derive(Debug, Default, Clone)]
+pub struct Tally {
+    files: [usize; 3],
+    tests: [usize; 4],
+}
+
+impl Tally {
+    pub fn add_file(&mut self, file: &TestFile) {
+        let index = if file.failed() {
+            0
+        } else if file.skipped() {
+            2
+        } else {
+            1
+        };
+        self.files[index] += 1;
+        self.add_tests(&file.tests);
+    }
+
+    pub fn add_tests<'a>(&mut self, tests: impl IntoIterator<Item = &'a Test>) {
+        for test in tests {
+            let index = match test.status {
+                Status::Failed => 0,
+                Status::Passed => 1,
+                Status::Todo => 3,
+                Status::Skipped | Status::Pending | Status::Disabled => 2,
+            };
+            self.tests[index] += 1;
+        }
+    }
+
+    /// `file_total` is the number of files that there are, if known.
+    fn rows(
+        &self,
+        file_total: Option<usize>,
+        test_total: Option<usize>,
+        style: &Style,
+    ) -> [String; 2] {
+        let [failed, passed, skipped] = self.files;
+        let files = [(failed, "failed"), (passed, "passed"), (skipped, "skipped")];
+        let [failed, passed, skipped, todo] = self.tests;
+        let tests = [
+            (failed, "failed"),
+            (passed, "passed"),
+            (skipped, "skipped"),
+            (todo, "todo"),
+        ];
+        [
+            row("Test Files", counts(&files, file_total, style), style),
+            row("Tests", counts(&tests, test_total, style), style),
+        ]
+    }
+
+    /// The totals of a run that isn't over.
+    pub fn so_far(&self, file_total: Option<usize>, time: Duration, style: &Style) -> Vec<String> {
+        let mut rows = self.rows(file_total, None, style).to_vec();
+        rows.push(row("Duration", rough_seconds(time), style));
+        rows
+    }
+}
+
+fn totals(results: &Results, style: &Style, timing: Timing) -> String {
     let mut rows = Vec::new();
     let snapshots = &results.snapshots;
     let snapshot_counts = [
@@ -594,32 +658,18 @@ fn totals(results: &Results, style: &Style, timing: Timing) -> String {
         (snapshots.added as usize, "written"),
         (snapshots.matched as usize, "passed"),
     ];
-    if snapshot_counts.iter().any(|(count, _)| *count > 0) {
-        rows.push(row("Snapshots", counts(&snapshot_counts)));
+    let snapshot_total: usize = snapshot_counts.iter().map(|(count, _)| count).sum();
+    if snapshot_total > 0 {
+        let counts = counts(&snapshot_counts, Some(snapshot_total), style);
+        rows.push(row("Snapshots", counts, style));
     }
 
     let files = &results.files;
-    let failed = files.iter().filter(|file| file.failed()).count();
-    let skipped = files.iter().filter(|file| file.skipped()).count();
-    rows.push(row(
-        "Test Files",
-        counts(&[
-            (failed, "failed"),
-            (files.len() - failed - skipped, "passed"),
-            (skipped, "skipped"),
-        ]),
-    ));
-    let tests =
-        |matches: fn(Status) -> bool| results.tests().filter(|test| matches(test.status)).count();
-    rows.push(row(
-        "Tests",
-        counts(&[
-            (tests(|status| status == Status::Failed), "failed"),
-            (tests(|status| status == Status::Passed), "passed"),
-            (tests(Status::skipped), "skipped"),
-            (tests(|status| status == Status::Todo), "todo"),
-        ]),
-    ));
+    let mut tally = Tally::default();
+    for file in files {
+        tally.add_file(file);
+    }
+    rows.extend(tally.rows(Some(files.len()), Some(results.tests().count()), style));
 
     let in_tests = files.iter().filter_map(|file| file.duration).sum::<f64>() / 1000.0;
     let in_tests = Duration::try_from_secs_f64(in_tests).unwrap_or_default();
@@ -646,6 +696,7 @@ fn totals(results: &Results, style: &Style, timing: Timing) -> String {
             seconds(timing.total),
             style.dim(format_args!("({phases})"))
         ),
+        style,
     ));
 
     let mut out = rows.join("\n");
@@ -662,6 +713,11 @@ fn seconds(time: Duration) -> String {
     } else {
         format!("{:.2}s", time.as_secs_f32())
     }
+}
+
+/// For a time that is still going on.
+pub fn rough_seconds(time: Duration) -> String {
+    format!("{:.1}s", time.as_secs_f32())
 }
 
 /// Turns module names in error messages into file paths.
@@ -844,8 +900,15 @@ mod tests {
 
     #[test]
     fn listing_opens_up_only_what_failed() {
+        let listing = |every_test| -> String {
+            let files = results().files;
+            files
+                .iter()
+                .map(|file| listing(file, &PLAIN, every_test))
+                .collect()
+        };
         assert_eq!(
-            listing(&results(), &PLAIN, false),
+            listing(false),
             " ❯ src/shared/Hello.spec.luau (4 tests | 1 failed - 12ms)
    ❯ Hello (3 tests | 1 failed)
      ❯ greet (2 tests | 1 failed)
@@ -858,7 +921,7 @@ mod tests {
  ↓ Off.spec.luau (1 test | 1 skipped)
 "
         );
-        let verbose = listing(&results(), &PLAIN, true);
+        let verbose = listing(true);
         assert!(verbose.contains("     wave\n       ✓ waves\n"), "{verbose}");
         assert!(verbose.contains("\n   ✓ works\n"), "{verbose}");
     }
