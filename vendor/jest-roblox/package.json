@@ -1,6 +1,6 @@
 {
   "private": true,
-  "description": "Pins the Jest Roblox packages that evi bundles. See README.md.",
+  "description": "Pins the Jest Roblox packages that evi bundles.",
   "dependencies": {
     "@rbxts-js/boolean": "1.2.5-ts.2",
     "@rbxts-js/chalk-lua": "0.3.2-ts.2",
@@ -52,5 +52,11 @@
     "@rbxts-js/symbol-luau": "1.0.0-ts.2",
     "@rbxts-js/throat": "3.21.0-ts.3",
     "@rbxts-js/timers": "1.2.5-ts.2"
+  },
+  "patchedDependencies": {
+    "@rbxts-js/expect@3.21.0-ts.2": "patches/expect.patch",
+    "@rbxts-js/jest-each@3.21.0-ts.2": "patches/jest-each.patch",
+    "@rbxts-js/jest-mock@3.21.0-ts.3": "patches/jest-mock.patch",
+    "@rbxts-js/luau-regexp@0.3.0-ts.2": "patches/luau-regexp.patch"
   }
 }
