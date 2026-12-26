@@ -565,6 +565,96 @@ fn jest_sandbox_works_with_and_without_an_environment() {
 }
 
 #[test]
+fn the_bundled_jest_has_fixes() {
+    if !has_rustudio() {
+        return;
+    }
+    let project = Project::new(
+        "fixes",
+        &[(
+            "src/shared/fixes.spec.luau",
+            &spec(
+                r#"local jest = JestGlobals.jest
+
+it("compares values with a locked metatable", function()
+	expect("text").toStrictEqual("text")
+	expect(workspace).toStrictEqual(workspace)
+	expect({ at = Vector3.new(1, 2, 3) }).toStrictEqual({ at = Vector3.new(1, 2, 3) })
+	expect({ at = Vector3.new(1, 2, 3) }).never.toStrictEqual({ at = Vector3.new(1, 2, 4) })
+	expect({}).never.toStrictEqual(setmetatable({}, { __index = {} }))
+end)
+
+it("measures tables with holes and keys", function()
+	expect({ 1, nil, 3 } :: any).toHaveLength(3)
+	expect({ 1, 2, name = "a" } :: any).toHaveLength(2)
+end)
+
+it("mocks promises", function()
+	local load = jest.fn()
+	load.mockResolvedValue(5).mockRejectedValueOnce("offline")
+	expect(load()).rejects.toBe("offline"):expect()
+	expect(load()).resolves.toBe(5):expect()
+end)
+
+it.each({ { -1, "negative" } })("knows that %i is %s", function() end)
+
+it("has its own matchers", function()
+	expect.extend({
+		toBeEven = function(_, received)
+			return { pass = received % 2 == 0, message = function() return "odd" end }
+		end,
+	})
+	expect(2).toBeEven()
+	expect(3).never.toBeEven()
+	expect(function() expect(1).toBeOdd() end).toThrow()
+end)"#,
+            ),
+        )],
+    );
+    project
+        .evi(&["test", "--verbose"])
+        .expect(0, &["Tests  5 passed (5)", "knows that -1 is negative"]);
+    project
+        .evi(&["test", "-t", "MOCKS"])
+        .expect(0, &["Tests  1 passed | 4 skipped (5)"]);
+}
+
+#[test]
+fn finished_test_files_free_their_memory() {
+    if !has_rustudio() {
+        return;
+    }
+    let file = spec(
+        r#"local value = {}
+local previous = _G.value
+_G.value = setmetatable({ value }, { __mode = "v" })
+
+it("lets go of the file before", function()
+	expect(value).toEqual({})
+	for _ = 1, 200 do
+		if not previous or not previous[1] then
+			break
+		end
+		-- Makes the garbage collector work.
+		table.create(100000, 0)
+		task.wait()
+	end
+	expect(previous and previous[1]).toBeNil()
+end)"#,
+    );
+    let project = Project::new(
+        "memory",
+        &[
+            ("src/shared/a.spec.luau", &file),
+            ("src/shared/b.spec.luau", &file),
+        ],
+    );
+    project
+        .evi(&["test", "-j", "1"])
+        .expect(0, &["Tests  2 passed (2)"]);
+}
+
+#[test]
 fn runs_that_cannot_finish_say_why() {
     let project = Project::new(
         "stuck",
