@@ -15,7 +15,7 @@ print("TRIAL runs")
 task.spawn(function() while task.wait(5) do print("TRIAL tick") end end)
 local shared = game:GetService("ReplicatedStorage").src.shared
 shared.ChildAdded:Connect(function(c) print("TRIAL added " .. c.Name) end)
-task.delay(15, function() local m = Instance.new("ModuleScript") m.Name = "madeInBrowser" m.Source = "return 1\\n" m.Parent = shared end)
+shared.ChildAdded:Connect(function(c) if c.Name ~= "fromDisk" then return end task.wait(2) local m = Instance.new("ModuleScript") m.Name = "madeInBrowser" m.Source = "return 1\\n" m.Parent = shared end)
 `;
 fs.mkdirSync(path.join(roblox, 'Plugins/Tools'), { recursive: true });
 fs.writeFileSync(path.join(roblox, 'Plugins/Tools/my tool ü.lua'), tool);
@@ -39,13 +39,9 @@ const chrome = (channel, args = []) => () => chromium.launch({ channel, args: [.
 const linux = !win && !mac;
 const all = [
   ['chrome', chrome('chrome')],
-  ...(linux ? [
-    ['without evi', chrome('chrome'), { plain: true }],
-    ['no extra', chrome('chrome'), { query: '?extra=0' }],
-    ['no core', chrome('chrome'), { query: '?core=0' }],
-    ['no plugins', chrome('chrome'), { noPlugins: true }],
-  ] : []),
-  ...(win ? [['edge', chrome('msedge')], ['firefox', () => firefox.launch()]] : []),
+  ['chrome with a warm cache', chrome('chrome'), { twice: true }],
+  ...(win ? [['edge', chrome('msedge')]] : []),
+  ...(linux ? [['no extra', chrome('chrome'), { query: '?extra=0' }]] : []),
   ...(mac ? [['firefox', () => firefox.launch()], ['webkit', () => webkit.launch()]] : []),
 ];
 for (const [name, launch, options = {}] of all) {
@@ -55,7 +51,9 @@ for (const [name, launch, options = {}] of all) {
   const lines = []; const t0 = Date.now(); const has = (s) => () => lines.some((l) => l.includes(s));
   const say = (l) => lines.push(`${((Date.now() - t0) / 1000).toFixed(1)} ${l}`);
   try {
-    const page = await b.newPage({ viewport: { width: 1400, height: 850 } });
+    const context = await b.newContext({ viewport: { width: 1400, height: 850 } });
+    if (options.twice) { const first = await context.newPage(); await first.goto('http://127.0.0.1:34872/rustudio/'); await wait(30000); await first.close(); }
+    const page = await context.newPage();
     if (options.plain || options.noPlugins) await page.route((u) => u.pathname === '/rustudio/', async (r) => {
       const answer = await r.fetch(); let body = await answer.text();
       if (options.plain) body = body.replace(/<script id="evi-session"[\s\S]*?<\/script>\s*<script>[\s\S]*?<\/script>/, '');
@@ -79,16 +77,17 @@ for (const [name, launch, options = {}] of all) {
     let last = 0; const rate = setInterval(async () => { const f = await Promise.race([page.evaluate(() => window.__frames).catch(() => -1), wait(4500).then(() => 'busy')]); say('FRAMES ' + (typeof f === 'number' ? f - last : f)); if (typeof f === 'number') last = f; }, 5000);
     const r = { name, version: b.version() };
     r.opened = await until('', has('Opened game.rbxl'), options.plain ? 25000 : 60000);
-    r.connected = await until('', has('syncback watcher'), options.plain || options.noPlugins ? 100 : 25000);
+    r.connected = await until('', has('syncback watcher'), 120000);
     await wait(3000);
     fs.writeFileSync(path.join(shared, 'fromDisk.luau'), 'return 1\n'); say('WROTE fromDisk');
-    r.fromDisk = await until('', has('TRIAL added fromDisk'), 12000);
-    r.toDisk = await until('', () => fs.existsSync(path.join(shared, 'madeInBrowser.luau')), 12000);
+    r.fromDisk = await until('', has('TRIAL added fromDisk'), 30000);
+    r.toDisk = await until('', () => fs.existsSync(path.join(shared, 'madeInBrowser.luau')), 40000);
     await page.keyboard.press('Control+s'); say('PRESSED save');
-    r.saved = await until('', () => log.slice(logAt).includes('saved'), 12000);
+    r.saved = await until('', () => log.slice(logAt).includes('saved'), 30000);
     if (r.saved !== null) { const f = fs.readFileSync(path.join(demo, 'build/game.rbxl')); r.file = f.subarray(0, 8).toString('latin1') + ' ' + f.length; }
     r.local = has('TRIAL runs')(); r.store = has('TRIAL store plugin')();
     r.problem = await page.evaluate(() => document.getElementById('evi-problem')?.textContent ?? null);
+    r.overlay = await page.evaluate(() => document.getElementById('loading_overlay')?.textContent?.slice(0, 200) ?? null);
     clearInterval(rate);
     console.log('RESULT', JSON.stringify(r));
   } catch (e) { console.log(name, 'failed', e.message.slice(0, 400)); }

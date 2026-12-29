@@ -35,14 +35,58 @@
     return response;
   }
 
-  // Plugins. Rustudio reads them from the browser's storage once, when it starts.
+  const pause = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
+  // Rustudio removes this when it's ready, and shows its own errors in it.
+  async function started() {
+    while (document.readyState !== "complete" || document.getElementById("loading_overlay")) {
+      await pause(100);
+    }
+  }
+
+  // After the start, Rustudio still gets fonts and more from Roblox. Each time it's done
+  // with some, 0.11.4 crashes if a plugin shows text at that moment. So plugins wait
+  // until nothing was going on for a while. Its source already has a fix for it.
+  const QUIET_CHECKS = 4;
+  const QUIET_CHECK_MS = 250;
+  const QUIET_MAX_MS = 60_000;
+  let loading = 0;
+  let loads = 0;
+  function watched(load) {
+    loading += 1;
+    loads += 1;
+    const done = () => (loading -= 1);
+    load.then(done, done);
+    return load;
+  }
+  for (const [type, name] of [
+    [Response, "arrayBuffer"],
+    [window.Cache, "match"],
+  ]) {
+    const original = type?.prototype[name];
+    if (!original) continue;
+    type.prototype[name] = function (...options) {
+      return watched(original.apply(this, options));
+    };
+  }
+  async function quiet() {
+    await started();
+    const start = performance.now();
+    for (let checks = 0; checks < QUIET_CHECKS && performance.now() - start < QUIET_MAX_MS; ) {
+      const before = loads;
+      await pause(QUIET_CHECK_MS);
+      checks = loading === 0 && loads === before ? checks + 1 : 0;
+    }
+  }
+
+  // Plugins. Rustudio looks for them in the browser's storage until that is ready.
   // Handing them over there leaves nothing in the storage.
   const store = window.__rswPluginsIdb;
   if (typeof store?.ready !== "function" || typeof store?.takeInitial !== "function") {
     mismatch("load plugins");
   } else {
     let files = null;
-    Promise.all(
+    let taken = false;
+    const loaded = Promise.all(
       evi.plugins.map(async ({ url, path, name }) => {
         try {
           const response = await load(url);
@@ -52,16 +96,23 @@
           return null;
         }
       }),
-    ).then((loaded) => {
+    );
+    Promise.all([loaded, quiet()]).then(async ([loaded]) => {
       files = loaded.filter((file) => file !== null);
+      // Rustudio only looks when it draws, which this makes it do.
+      while (!taken) {
+        window.dispatchEvent(new Event("resize"));
+        await pause(QUIET_CHECK_MS);
+      }
     });
     const { ready, takeInitial } = store;
     store.ready = () => files !== null && ready();
     store.takeInitial = () => {
+      taken = true;
       const stored = takeInitial();
       if (!stored) return stored;
-      const taken = new Set(files.map((file) => file.key));
-      return stored.filter((file) => !taken.has(file.key)).concat(files);
+      const ours = new Set(files.map((file) => file.key));
+      return stored.filter((file) => !ours.has(file.key)).concat(files);
     };
   }
 
@@ -143,7 +194,7 @@
   // since browsers would refuse them otherwise.
   window.fetch = async (resource, options) => {
     if (typeof resource !== "string" || !/^https?:/i.test(resource)) {
-      return request(resource, options);
+      return watched(request(resource, options));
     }
     const url = new URL(resource);
     const toEvi =
@@ -154,7 +205,7 @@
       // Rustudio adds these like Studio does. With them, most sites refuse browsers.
       const headers = new Headers(options?.headers);
       for (const name of ["traceparent", "cache-control", "roblox-id"]) headers.delete(name);
-      return request(resource, { ...options, headers });
+      return watched(request(resource, { ...options, headers }));
     }
     const path = url.pathname + url.search;
     if (path.startsWith("/rustudio/stream/")) return stream(options?.method ?? "GET", path);
@@ -178,15 +229,11 @@
 
   // The place. Rustudio opens files that get dropped on it.
   const TAKE_MS = 15_000;
-  const pause = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
   async function open() {
     const place = load("evi/place").then((response) => response.arrayBuffer());
     // Handled below, but it can fail before that.
     place.catch(() => {});
-    // Rustudio removes this when it's ready, and shows its own errors in it.
-    while (document.readyState !== "complete" || document.getElementById("loading_overlay")) {
-      await pause(100);
-    }
+    await started();
     const canvas = document.getElementById("rustudio_canvas");
     if (!canvas) return mismatch("open the place");
     const file = new File([await place], evi.place);
