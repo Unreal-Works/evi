@@ -430,7 +430,16 @@ Without `jest`, evi uses the Jest in the place, or its own if there is none.
 
 # More arguments for every run
 args = []
+
+# Experimental: evi dev serves Rustudio's web version, with the place open in it
+[rustudio.experimental_web]
+enabled = false
+
+# Load the plugins from Roblox Studio there too
+studio_plugins = true
 ```
+
+[Rustudio](rustudio.md#in-the-browser) has more about the web version.
 
 ## Tools
 

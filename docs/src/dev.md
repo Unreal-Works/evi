@@ -84,5 +84,8 @@ call, and code that runs in Studio.
 - **WSL:** Studio on the Windows side, also from Bloxstrap or Fishstrap.
 - **Linux:** [Rustudio](rustudio.md), if it's installed.
 
+There's also an experimental way to open the place [in the
+browser](rustudio.md#in-the-browser).
+
 `studio.bin` picks another program, such as `vinegar`, and `studio.args` adds
 arguments to it.

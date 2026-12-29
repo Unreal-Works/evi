@@ -25,9 +25,13 @@ pub async fn configured_place(config: &EviConfig) -> (Place, Option<String>) {
 }
 
 fn local_place(config: &EviConfig) -> Place {
+    Place::Local(local_place_file(config))
+}
+
+pub fn local_place_file(config: &EviConfig) -> PathBuf {
     let project = &config.project;
     let file = project.place_file.as_ref().unwrap_or(&project.build_output);
-    Place::Local(file.clone())
+    file.clone()
 }
 
 /// The place on Roblox that evi.toml asks for, if it does.
@@ -37,6 +41,9 @@ async fn cloud_place(config: &EviConfig) -> Result<Option<Place>> {
         AutoOpen::Place(id) => (Some(id.get()), format!("place {id}")),
         AutoOpen::Start(_) => (None, "the game's start place".to_string()),
     };
+    if config.rustudio.experimental_web.enabled {
+        bail!("Rustudio web can't open {name} from Roblox (see rustudio.experimental_web)");
+    }
     if launches_rustudio(&config.studio, &config.rustudio) {
         bail!("Rustudio can't open {name} from Roblox, only Roblox Studio can (see studio.bin)");
     }
@@ -191,6 +198,40 @@ fn studio_content_dir(studio: &StudioConfig) -> Option<PathBuf> {
             .and_then(existing);
     }
     vinegar_content_dir()
+}
+
+/// The folder that Studio keeps its plugins and other data in.
+pub fn roblox_dir() -> Option<PathBuf> {
+    let home = || env::var_os("HOME").map(PathBuf::from);
+    let candidates = if cfg!(target_os = "windows") {
+        vec![PathBuf::from(env::var_os("LOCALAPPDATA")?).join("Roblox")]
+    } else if cfg!(target_os = "macos") {
+        vec![home()?.join("Documents/Roblox")]
+    } else if is_wsl() {
+        windows_users(Path::new("/mnt/c/Users"))
+    } else {
+        // Vinegar has a Windows of its own for Studio.
+        let vinegar = home()?.join(".var/app/org.vinegarhq.Vinegar/data/vinegar/prefixes");
+        let prefixes = fs::read_dir(vinegar).into_iter().flatten().flatten();
+        prefixes
+            .flat_map(|prefix| windows_users(&prefix.path().join("drive_c/users")))
+            .collect()
+    };
+    // Of several users, the one who used plugins last.
+    candidates
+        .into_iter()
+        .filter(|dir| dir.is_dir())
+        .max_by_key(|dir| {
+            let plugins = fs::metadata(dir.join("Plugins"));
+            plugins.and_then(|plugins| plugins.modified()).ok()
+        })
+}
+
+fn windows_users(users: &Path) -> Vec<PathBuf> {
+    let entries = fs::read_dir(users).into_iter().flatten().flatten();
+    entries
+        .map(|user| user.path().join("AppData/Local/Roblox"))
+        .collect()
 }
 
 /// Vinegar runs the Windows Studio on Linux and keeps each version it installs

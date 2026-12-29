@@ -59,6 +59,40 @@ evi tool rojo build vendor/rojo/plugin.project.json -o EviPlugin.rbxm
 args = ["--plugin", "/path/to/EviPlugin.rbxm"]
 ```
 
+## In the browser
+
+> This is experimental. It can change or go away in any version of evi.
+
+Rustudio also has a version that runs in a browser. evi can serve it next to your
+project, with the place already open and connected:
+
+```toml
+[rustudio]
+experimental_web = { enabled = true }
+```
+
+`evi dev` then prints its address, and `evi dev --open` opens it instead of Studio. evi
+downloads it from Rustudio's releases the first time, which is 73 MB. You don't have to
+install Rustudio for this.
+
+- **Syncing** works in both directions, like in Studio. Browsers stop the page while its
+  tab is hidden, and it catches up when you go back to it.
+- **Saving** with Ctrl+S writes to the place file. The page opens that file again when
+  you reload it, so changes outside of your synced folders are lost without saving.
+- **Plugins** that you have in Roblox Studio come along when the page loads. evi only
+  reads them, and what you change about them in the browser stays there. To leave them
+  out, add `studio_plugins = false`.
+
+Some things don't work there:
+
+- Images, meshes and sounds from Roblox don't load, and you can't sign in.
+- Files that only Studio has, such as [assets](assets.md) that aren't uploaded yet, don't
+  load either.
+- Plugins can make requests only to sites that allow it for browsers, and not to other
+  programs on your computer.
+- It opens the place file only, not a place on Roblox.
+- Only your own computer can use it, so `bridge.listen_host` has to stay on it.
+
 ## Rustudio's own commands
 
 `evi rustudio` passes everything on to the Rustudio that evi found:

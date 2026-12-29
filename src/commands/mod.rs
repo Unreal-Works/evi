@@ -15,6 +15,7 @@ use crate::launch::{LaunchTicket, RECONNECT_GRACE_PERIOD};
 use crate::plugins::{self, Plugins};
 use crate::rojo_bridge;
 use crate::rustudio::{self, RunOutcome, Side};
+use crate::rustudio_web::{self, RustudioWeb};
 use crate::studio::{self, Place};
 use crate::testing;
 use crate::tools::{self, ToolKind};
@@ -216,11 +217,14 @@ pub async fn dev(
     // be offered when Studio opens a local place that evi can stamp. When
     // restarting evi dev for the same project, restore the previous ticket so
     // an already open Studio launched by evi can reconnect.
+    let web = &config.rustudio.experimental_web;
     let launch = match &place {
         _ if !studio_cfg.auto_connect => None,
-        None => LaunchTicket::load_existing(&project_path, host, listen_port).map(Arc::new),
+        None if !web.enabled => {
+            LaunchTicket::load_existing(&project_path, host, listen_port).map(Arc::new)
+        }
         Some((Place::Cloud { .. }, _)) => None,
-        Some((Place::Local(_), _)) => {
+        None | Some((Place::Local(_), _)) => {
             match LaunchTicket::load_or_generate(&project_path, host, listen_port) {
                 Ok(ticket) => Some(Arc::new(ticket)),
                 Err(err) => {
@@ -236,10 +240,32 @@ pub async fn dev(
     let syncback_enabled = config.bridge.enabled && config.bridge.syncback && !no_syncback;
     let url = format!("http://{}:{listen_port}", crate::launch::plugin_host(host));
     let plugins = Plugins::start(config, url)?;
-    let evi_hook = rojo_bridge::build_rojo_hook(syncback_enabled, launch.clone(), plugins);
     let project_root = std::env::current_dir().context("failed to get working directory")?;
     let tree_hook = plugins::tree_hook(config, project_root);
     let build_hook = Arc::clone(&tree_hook);
+    let rustudio_web = match web.enabled {
+        true => {
+            let place = studio::local_place_file(config);
+            let (rojo, project) = (rojo_entry.clone(), project_path.clone());
+            let (output, hook) = (place.clone(), Arc::clone(&tree_hook));
+            let settings = rustudio_web::Settings {
+                place,
+                build: Box::new(move || {
+                    let hook = Some(Arc::clone(&hook));
+                    tools::rojo::build(&rojo, &project, &output, &[], hook)
+                }),
+                launch: launch.clone(),
+                host,
+                port: listen_port,
+                studio_plugins: web.studio_plugins,
+            };
+            Some(Arc::new(RustudioWeb::new(settings).await?))
+        }
+        false => None,
+    };
+    let web_url = rustudio_web.as_ref().map(|web| web.url());
+    let evi_hook =
+        rojo_bridge::build_rojo_hook(syncback_enabled, launch.clone(), plugins, rustudio_web);
 
     tokio::task::spawn_blocking(move || {
         tools::rojo::serve_in_process(
@@ -256,8 +282,11 @@ pub async fn dev(
                 syncback = syncback_enabled,
                 "evi serving"
             );
+            if let Some(url) = &web_url {
+                tracing::info!("Rustudio web (experimental) is at {url}");
+            }
             let Some((place, problem)) = place else {
-                if launch.is_some() {
+                if launch.as_ref().is_some_and(|launch| launch.is_reattaching()) {
                     tracing::info!(
                         "ready for the existing Roblox Studio launched by evi to reconnect"
                     );
@@ -296,6 +325,13 @@ pub async fn dev(
                             tracing::warn!(%err, "failed to rotate launch token, auto-connect may not work");
                         }
                     }
+                }
+
+                if let Some(url) = web_url {
+                    if let Err(err) = opener::open(&url) {
+                        tracing::warn!("failed to open a browser, open {url} yourself: {err}");
+                    }
+                    return;
                 }
 
                 if let Place::Local(file) = &place
