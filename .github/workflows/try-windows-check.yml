@@ -5,39 +5,11 @@ on:
 permissions:
   contents: read
 jobs:
-  tests:
-    runs-on: windows-2022
-    timeout-minutes: 60
-    defaults:
-      run:
-        shell: bash
-    steps:
-      - uses: actions/checkout@v7
-        with:
-          submodules: recursive
-      - id: done
-        uses: actions/cache@v6
-        with:
-          path: tested
-          key: tested-${{ hashFiles('src/**', 'tests/**', 'Cargo.lock') }}
-      - if: steps.done.outputs.cache-hit != 'true'
-        uses: actions-rust-lang/setup-rust-toolchain@v2
-        with:
-          build-warnings: warn
-          cache-key: tests
-      - if: steps.done.outputs.cache-hit != 'true'
-        env:
-          EVI_SKIP_LAUNCHER: 1
-          TEMP: ${{ runner.temp }}
-          TMP: ${{ runner.temp }}
-        run: |
-          cargo test --release --locked --no-fail-fast --test rustudio_web --test plugins --test dev --test settings --bin evi
-          touch tested
   browsers:
     strategy:
       fail-fast: false
       matrix:
-        os: [windows-2022, ubuntu-24.04, macos-15]
+        os: [ubuntu-24.04]
     runs-on: ${{ matrix.os }}
     timeout-minutes: 60
     defaults:

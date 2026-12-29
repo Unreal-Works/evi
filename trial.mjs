@@ -39,7 +39,12 @@ const chrome = (channel, args = []) => () => chromium.launch({ channel, args: [.
 const linux = !win && !mac;
 const all = [
   ['chrome', chrome('chrome')],
-  ...(linux ? [['chrome without content', chrome('chrome'), { block: true }], ['chrome old headless', () => chromium.launch({ channel: 'chrome', args: [...gl, '--use-gl=angle', '--use-angle=swiftshader', '--in-process-gpu'] })]] : []),
+  ...(linux ? [
+    ['without evi', chrome('chrome'), { plain: true }],
+    ['no extra', chrome('chrome'), { query: '?extra=0' }],
+    ['no core', chrome('chrome'), { query: '?core=0' }],
+    ['no plugins', chrome('chrome'), { noPlugins: true }],
+  ] : []),
   ...(win ? [['edge', chrome('msedge')], ['firefox', () => firefox.launch()]] : []),
   ...(mac ? [['firefox', () => firefox.launch()], ['webkit', () => webkit.launch()]] : []),
 ];
@@ -51,9 +56,15 @@ for (const [name, launch, options = {}] of all) {
   const say = (l) => lines.push(`${((Date.now() - t0) / 1000).toFixed(1)} ${l}`);
   try {
     const page = await b.newPage({ viewport: { width: 1400, height: 850 } });
+    if (options.plain || options.noPlugins) await page.route((u) => u.pathname === '/rustudio/', async (r) => {
+      const answer = await r.fetch(); let body = await answer.text();
+      if (options.plain) body = body.replace(/<script id="evi-session"[\s\S]*?<\/script>\s*<script>[\s\S]*?<\/script>/, '');
+      else body = body.replace(/"plugins":\[.*?\],"version"|"plugins":\[.*?\]/, (m) => m.endsWith('version"') ? '"plugins":[],"version"' : '"plugins":[]');
+      await r.fulfill({ response: answer, body });
+    });
     if (options.block) await page.route(/rbxcdn|roblox\.com/, (r) => r.abort());
-    page.on('console', (m) => say(m.text().replace(/%c|color:[^ ]*( [a-z-]+:[^;]+;?)*/g, '').slice(0, 300)));
-    page.on('pageerror', (e) => say('PAGEERR ' + String(e).slice(0, 300)));
+    page.on('console', (m) => say((m.type() === 'error' && /panic/.test(m.text()) ? '!! ' : '') + m.text().replace(/%c|color:[^ ]*( [a-z-]+:[^;]+;?)*/g, '').slice(0, /panic/.test(m.text()) ? 4000 : 300)));
+    page.on('pageerror', (e) => { if (!/Module terminated/.test(String(e))) say('!! PAGEERR ' + String(e.stack).slice(0, 2500)); });
     page.on('crash', () => say('PAGE CRASH'));
     page.on('request', (r) => { if (/\/(evi|api|rustudio\/(evi|stream))\//.test(r.url()) && !/assets|png/.test(r.url())) say('REQ ' + r.method() + ' ' + r.url().slice(0, 140)); });
     page.on('websocket', (w) => { say('WS open'); w.on('framereceived', (f) => say('WS got ' + f.payload.length)); w.on('close', () => say('WS close')); });
@@ -64,24 +75,24 @@ for (const [name, launch, options = {}] of all) {
       console.log('GPU ' + (d ? c.getParameter(d.UNMASKED_RENDERER_WEBGL) : c) + ' webgpu ' + !!navigator.gpu);
     });
     const logAt = log.length;
-    await page.goto('http://localhost:34872/rustudio');
+    await page.goto('http://127.0.0.1:34872/rustudio/' + (options.query ?? ''));
     let last = 0; const rate = setInterval(async () => { const f = await Promise.race([page.evaluate(() => window.__frames).catch(() => -1), wait(4500).then(() => 'busy')]); say('FRAMES ' + (typeof f === 'number' ? f - last : f)); if (typeof f === 'number') last = f; }, 5000);
     const r = { name, version: b.version() };
-    r.opened = await until('', has('Opened game.rbxl'), 60000);
-    r.connected = await until('', has('syncback watcher'), 60000);
+    r.opened = await until('', has('Opened game.rbxl'), options.plain ? 25000 : 60000);
+    r.connected = await until('', has('syncback watcher'), options.plain || options.noPlugins ? 100 : 25000);
     await wait(3000);
     fs.writeFileSync(path.join(shared, 'fromDisk.luau'), 'return 1\n'); say('WROTE fromDisk');
-    r.fromDisk = await until('', has('TRIAL added fromDisk'), 40000);
-    r.toDisk = await until('', () => fs.existsSync(path.join(shared, 'madeInBrowser.luau')), 40000);
+    r.fromDisk = await until('', has('TRIAL added fromDisk'), 12000);
+    r.toDisk = await until('', () => fs.existsSync(path.join(shared, 'madeInBrowser.luau')), 12000);
     await page.keyboard.press('Control+s'); say('PRESSED save');
-    r.saved = await until('', () => log.slice(logAt).includes('saved'), 30000);
+    r.saved = await until('', () => log.slice(logAt).includes('saved'), 12000);
     if (r.saved !== null) { const f = fs.readFileSync(path.join(demo, 'build/game.rbxl')); r.file = f.subarray(0, 8).toString('latin1') + ' ' + f.length; }
     r.local = has('TRIAL runs')(); r.store = has('TRIAL store plugin')();
     r.problem = await page.evaluate(() => document.getElementById('evi-problem')?.textContent ?? null);
     clearInterval(rate);
     console.log('RESULT', JSON.stringify(r));
   } catch (e) { console.log(name, 'failed', e.message.slice(0, 400)); }
-  console.log(lines.filter((l) => !/preload|gpu\]|icon|status of 4|glyph|could not be downloaded|GL Driver|Unable to load|TypeError|at window|at __wbg/.test(l)).slice(0, 110).map((l) => '  | ' + l).join('\n'));
+  console.log(lines.filter((l) => l.includes('!!') || !/FRAMES 300|ERR_FAILED|REQ|preload|gpu\]|icon|status of 4|glyph|could not be downloaded|GL Driver|Unable to load|TypeError|at window|at __wbg/.test(l)).slice(0, 110).map((l) => '  | ' + l).join('\n'));
   await b.close().catch(() => {});
 }
 console.log(log.slice(-3000));
