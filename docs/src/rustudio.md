@@ -79,9 +79,10 @@ install Rustudio for this.
   tab is hidden, and it catches up when you go back to it.
 - **Saving** with Ctrl+S writes to the place file. The page opens that file again when
   you reload it, so changes outside of your synced folders are lost without saving.
-- **Plugins** that you have in Roblox Studio come along when the page loads. evi only
-  reads them, and what you change about them in the browser stays there. To leave them
-  out, add `studio_plugins = false`.
+- **Plugins** that you have in Roblox Studio come along when the page loads. They and
+  the syncing start once Rustudio has loaded everything, which takes longer the first
+  time. evi only reads them, and what you change about them in the browser stays there.
+  To leave them out, add `studio_plugins = false`.
 
 Some things don't work there:
 
