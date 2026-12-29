@@ -165,7 +165,6 @@ fn build_injects_config_modules_into_place() {
     assert!(child_named(&dom, ws, ".config").is_none());
 }
 
-#[cfg(unix)]
 #[test]
 fn editor_lsp_resolves_project_and_package_aliases() {
     let project = setup_project();
@@ -180,10 +179,6 @@ fn editor_lsp_resolves_project_and_package_aliases() {
     );
 
     let check = |project: &Project, file: &str| -> String {
-        let uri = |path: &std::path::Path| {
-            let path = path.canonicalize().expect("path");
-            format!("file://{}", path.display())
-        };
         let root = uri(&project.path(""));
         let document = uri(&project.path(file));
         let mut child = project

@@ -1454,8 +1454,7 @@
           "type": "integer"
         },
         "line_endings": {
-          "default": "Unix",
-          "description": "LF for Unix, CRLF for Windows.",
+          "description": "LF for Unix, CRLF for Windows. Files keep theirs without this.",
           "enum": [
             "Unix",
             "Windows"

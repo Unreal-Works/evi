@@ -1,12 +1,9 @@
 //! `evi lsp` keeps up with changes, so that nobody has to reload it.
-#![cfg(unix)]
 
 mod common;
 
-use std::env;
 use std::fs;
 use std::io::{BufRead, BufReader, Write};
-use std::path::Path;
 use std::process::{Child, ChildStdin, Stdio};
 use std::sync::mpsc;
 use std::thread;
@@ -56,6 +53,8 @@ impl<'a> Editor<'a> {
         let mut child = project
             .command(&["lsp"])
             .env("TMPDIR", temp_dir(project))
+            .env("TMP", temp_dir(project))
+            .env("TEMP", temp_dir(project))
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
             .stderr(Stdio::null())
@@ -247,14 +246,6 @@ fn read_message(reader: &mut impl BufRead) -> Option<Value> {
     let mut body = vec![0; length];
     reader.read_exact(&mut body).ok()?;
     serde_json::from_slice(&body).ok()
-}
-
-fn uri(path: &Path) -> String {
-    let root = env::temp_dir();
-    let real = root.canonicalize().expect("temp dir");
-    let path = path.strip_prefix(&root).expect("path in temp dir");
-    let path = real.join(path).components().collect::<std::path::PathBuf>();
-    format!("file://{}", path.display())
 }
 
 /// A temporary directory for the server alone, to see what it leaves behind.

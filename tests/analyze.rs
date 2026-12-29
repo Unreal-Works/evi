@@ -88,6 +88,26 @@ fn needs_no_sourcemap_and_writes_none() {
 }
 
 #[test]
+fn a_folder_can_have_any_name() {
+    let project = Project::empty();
+    project.write("мой проект/evi.toml", "");
+    project.write(
+        "мой проект/src/Main.luau",
+        "--!strict\nlocal wrong: string = 1\nreturn wrong\n",
+    );
+    let output = project
+        .command(&["analyze"])
+        .current_dir(project.path("мой проект"))
+        .output()
+        .expect("evi runs");
+    let shown = text(&output);
+    assert!(
+        !output.status.success() && shown.contains("TypeError"),
+        "{shown}"
+    );
+}
+
+#[test]
 fn ignores_an_outdated_sourcemap() {
     let project = project();
     let outdated = "{\"name\":\"game\",\"className\":\"DataModel\",\"children\":[]}";
