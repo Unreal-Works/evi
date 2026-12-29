@@ -247,6 +247,33 @@ fn append_suffix(path: &Path, suffix: &str) -> PathBuf {
     PathBuf::from(raw)
 }
 
+/// Whether `@name` already means something in the project.
+pub fn is_taken(
+    name: &str,
+    configured: &BTreeMap<String, String>,
+    project_root: &Path,
+    src_dirs: &[PathBuf],
+) -> bool {
+    configured
+        .keys()
+        .chain(discover_src_folders(project_root, src_dirs).keys())
+        .chain(discover_packages(project_root).keys())
+        .any(|taken| taken.eq_ignore_ascii_case(name))
+}
+
+/// One hook after the other.
+pub fn chain(first: TreeHook, second: TreeHook) -> TreeHook {
+    Arc::new(move |tree| match (first(tree), second(tree)) {
+        (Some(mut first), Some(second)) => {
+            first.removed.extend(second.removed);
+            first.added.extend(second.added);
+            first.updated.extend(second.updated);
+            Some(first)
+        }
+        (first, second) => first.or(second),
+    })
+}
+
 /// Build a Rojo tree hook that keeps `.config` ModuleScripts in sync with the
 /// project's configured aliases, `src_dirs` folders, and installed Wally packages.
 pub fn tree_hook(

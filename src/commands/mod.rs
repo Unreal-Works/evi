@@ -12,6 +12,7 @@ use crate::config::{
 };
 use crate::diagnostics::{self, Severity, Summary};
 use crate::launch::{LaunchTicket, RECONNECT_GRACE_PERIOD};
+use crate::plugins::{self, Plugins};
 use crate::rojo_bridge;
 use crate::rustudio::{self, RunOutcome, Side};
 use crate::studio::{self, Place};
@@ -233,14 +234,12 @@ pub async fn dev(
     assets::watch(config, config_path, true);
 
     let syncback_enabled = config.bridge.enabled && config.bridge.syncback && !no_syncback;
-    let evi_hook = rojo_bridge::build_rojo_hook(syncback_enabled, launch.clone());
+    let url = format!("http://{}:{listen_port}", crate::launch::plugin_host(host));
+    let plugins = Plugins::start(config, url)?;
+    let evi_hook = rojo_bridge::build_rojo_hook(syncback_enabled, launch.clone(), plugins);
     let project_root = std::env::current_dir().context("failed to get working directory")?;
-    let alias_hook = crate::aliases::tree_hook(
-        project_root,
-        config.project.src_dirs.clone(),
-        config.configured_aliases(),
-    );
-    let build_hook = Arc::clone(&alias_hook);
+    let tree_hook = plugins::tree_hook(config, project_root);
+    let build_hook = Arc::clone(&tree_hook);
 
     tokio::task::spawn_blocking(move || {
         tools::rojo::serve_in_process(
@@ -248,7 +247,7 @@ pub async fn dev(
             host,
             listen_port,
             evi_hook,
-            Some(alias_hook),
+            Some(tree_hook),
             || {
             tracing::info!(
                 project = %project_path.display(),
@@ -374,11 +373,7 @@ pub fn build(
     args: &[String],
 ) -> Result<()> {
     let project_root = std::env::current_dir().context("failed to get working directory")?;
-    let hook = crate::aliases::tree_hook(
-        project_root,
-        config.project.src_dirs.clone(),
-        config.configured_aliases(),
-    );
+    let hook = plugins::tree_hook(config, project_root);
     build_with_hook(config, project, output, args, Some(hook))
 }
 
@@ -390,13 +385,9 @@ pub fn build_for_players(
     args: &[String],
 ) -> Result<()> {
     let project_root = std::env::current_dir().context("failed to get working directory")?;
-    let aliases = crate::aliases::tree_hook(
-        project_root.clone(),
-        config.project.src_dirs.clone(),
-        config.configured_aliases(),
-    );
+    let additions = plugins::tree_hook(config, project_root.clone());
     // Aliases come second, so that none of them lead to something that isn't there.
-    let hook = crate::exclude::tree_hook(&config.build, &project_root, aliases)?;
+    let hook = crate::exclude::tree_hook(&config.build, &project_root, additions)?;
     let has_dev_packages =
         !config.build.dev_packages && project_root.join(crate::exclude::DEV_PACKAGES).exists();
     if config

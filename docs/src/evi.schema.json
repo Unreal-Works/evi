@@ -848,6 +848,33 @@
       },
       "type": "object"
     },
+    "PluginConfig": {
+      "anyOf": [
+        {
+          "description": "The folder.",
+          "type": "string"
+        },
+        {
+          "additionalProperties": false,
+          "properties": {
+            "options": {
+              "additionalProperties": true,
+              "description": "Whatever the plugin wants to know, as `options` on both sides.",
+              "type": "object"
+            },
+            "path": {
+              "description": "The folder.",
+              "type": "string"
+            }
+          },
+          "required": [
+            "path"
+          ],
+          "type": "object"
+        }
+      ],
+      "description": "A folder with a `server.luau`, a `studio.luau` or both."
+    },
     "PrivateServerCost": {
       "anyOf": [
         {
@@ -2122,6 +2149,13 @@
           "type": "string"
         }
       },
+      "type": "object"
+    },
+    "plugins": {
+      "additionalProperties": {
+        "$ref": "#/definitions/PluginConfig"
+      },
+      "description": "The project's own additions to `evi dev`, each with a name of your own.",
       "type": "object"
     },
     "project": {

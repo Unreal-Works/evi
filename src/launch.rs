@@ -411,7 +411,7 @@ impl LaunchTicket {
 /// The address Studio should use to reach the server. Loopback and wildcard
 /// binds map to `localhost`, matching the Rojo plugin default, which also
 /// reaches WSL2 through its localhost forwarding.
-fn plugin_host(host: IpAddr) -> String {
+pub fn plugin_host(host: IpAddr) -> String {
     if host.is_loopback() || host.is_unspecified() {
         "localhost".to_string()
     } else if let IpAddr::V6(v6) = host {

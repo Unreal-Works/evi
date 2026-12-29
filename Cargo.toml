@@ -20,6 +20,14 @@ git2 = { version = "0.21", features = ["cred", "https", "ssh"] }  # same as Wall
 globset = "0.4"
 jsonc-parser = { version = "0.27", features = ["serde"] }
 librojo = { package = "rojo", path = "vendor/rojo" }
+lune-std = "0.4.2"
+lune-utils = "0.4.1"
+mlua = { version = "0.12.3", features = ["async", "luau", "serialize"] }
+mlua-luau-scheduler = "0.3.1"
+# Lune would bring its own Luau, which clashes with the one of luau-lsp. With
+# "external", it uses that one, see native/CMakeLists.txt.
+mlua-sys = { version = "0.14.0", features = ["external"] }
+percent-encoding = "2.3"
 rbx_binary = "3.0"
 rbx_dom_weak = "4.2"
 rbx_xml = "3.0"

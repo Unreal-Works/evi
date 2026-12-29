@@ -1,0 +1,8 @@
+#:schema https://unreal-works.github.io/evi/evi.schema.json
+
+[project]
+src_dirs = ["src", "plugins"]
+
+[plugins.datastore]
+path = "plugins/datastore"
+options.folder = "data"

@@ -5,6 +5,7 @@ fn main() {
     println!("cargo:rerun-if-changed=native/luau_lsp_shim.cpp");
     println!("cargo:rerun-if-changed=native/luau_coverage.cpp");
     println!("cargo:rerun-if-changed=native/luau_globals.cpp");
+    println!("cargo:rerun-if-changed=native/mlua_extra.cpp");
     println!("cargo:rerun-if-changed=vendor/luau-lsp/CMakeLists.txt");
     println!("cargo:rerun-if-changed=vendor/luau-lsp/src/main.cpp");
     println!("cargo:rerun-if-changed=vendor/luau-lsp/src/AnalyzeCli.cpp");
@@ -27,8 +28,10 @@ fn main() {
         "evi_luau_lsp",
         "Luau.LanguageServer",
         "Luau.Analysis",
+        "Luau.Require",
         "Luau.Config",
         "Luau.Compiler",
+        "Luau.Inliner",
         "Luau.CodeGen",
         "Luau.VM",
         "Luau.Bytecode",

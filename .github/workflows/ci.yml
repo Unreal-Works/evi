@@ -132,7 +132,7 @@ jobs:
           bin: evi
           target: ${{ matrix.target }}
           build-tool: cargo
-          include: LICENSE,README.md,vendor/jest-roblox/LICENSES,src/testing/coverage/LICENSE-jest-roblox-cli,licenses/rblxsync.txt
+          include: LICENSE,README.md,vendor/jest-roblox/LICENSES,src/testing/coverage/LICENSE-jest-roblox-cli,licenses/rblxsync.txt,licenses/luau0-src.txt
           checksum: sha256
           locked: true
           # Only build. The release job uploads once every platform is done, so that

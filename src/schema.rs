@@ -58,6 +58,7 @@ pub fn render() -> String {
     schema["description"] = json!("Settings for evi, the all in one Roblox toolchain.");
     describe_environments(&mut schema);
     tidy(&mut schema);
+    schema.sort_all_objects();
     format!("{schema:#}\n")
 }
 

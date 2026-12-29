@@ -12,6 +12,7 @@ use rbx_dom_weak::types::Ref;
 use serde::Serialize;
 
 use crate::launch::{ClaimOutcome, LaunchTicket};
+use crate::plugins::Plugins;
 use crate::rojo_bridge::protocol::{
     ErrorResponse, EviLaunchClaimRequest, EviLaunchClaimResponse, EviRemoveInstanceRequest,
     EviSyncbackInstanceRequest, EviSyncbackResponse,
@@ -24,15 +25,31 @@ const HTTP_INTERNAL_SERVER_ERROR: u16 = 500;
 /// Build an in-process Rojo hook that routes Studio DataModel syncback calls
 /// directly into Rojo's own syncback middleware using the live ServeSession,
 /// and lets the Studio instance launched by this evi process claim the server.
-pub fn build_rojo_hook(syncback: bool, launch: Option<Arc<LaunchTicket>>) -> EviHook {
+pub fn build_rojo_hook(
+    syncback: bool,
+    launch: Option<Arc<LaunchTicket>>,
+    plugins: Option<Arc<Plugins>>,
+) -> EviHook {
     EviHook {
         syncback,
+        router: plugins.as_ref().map(Plugins::router),
         handler: Some(Arc::new(move |session, path, body| match path {
             "/evi/syncback/instance" => Some(process_syncback_instance(session, syncback, body)),
             "/evi/syncback/remove" => Some(process_syncback_remove(session, syncback, body)),
             "/evi/launch/claim" => Some(process_launch_claim(launch.as_deref(), body)),
+            "/evi/plugins" => Some(process_plugins(plugins.as_deref()?, body)),
             _ => None,
         })),
+    }
+}
+
+fn process_plugins(plugins: &Plugins, body: &[u8]) -> (u16, Vec<u8>) {
+    match plugins.for_studio(body) {
+        Ok(response) => (HTTP_OK, response),
+        Err(err) => encode_msgpack(
+            HTTP_BAD_REQUEST,
+            &ErrorResponse::bad_request(format!("{err:#}")),
+        ),
     }
 }
 
