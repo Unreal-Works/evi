@@ -273,13 +273,6 @@ pub struct Style {
 }
 
 impl Style {
-    fn new(config: Config) -> Self {
-        Self {
-            config,
-            keep_line_endings: true,
-        }
-    }
-
     fn format(
         &self,
         source: &str,
@@ -335,7 +328,7 @@ impl StyluaRunner {
     fn style_for_file(&mut self, file_path: &Path) -> Result<Style> {
         let config_path = tools::closest_settings(file_path, CONFIG_FILES);
         let Some(ref path) = config_path else {
-            return Ok(Style::new(load_editorconfig_or_default(file_path)));
+            return Ok(load_editorconfig_or_default(file_path));
         };
 
         let mtime = fs::metadata(path).ok().and_then(|m| m.modified().ok());
@@ -380,12 +373,24 @@ pub fn parse_settings(settings: &toml::Table) -> Result<Style> {
     })
 }
 
-fn load_editorconfig_or_default(file_path: &Path) -> Config {
-    match editorconfig::parse(default_config(), file_path) {
-        Ok(config) => config,
-        Err(err) => {
+fn load_editorconfig_or_default(file_path: &Path) -> Style {
+    let load = |line_endings| {
+        let mut config = default_config();
+        config.line_endings = line_endings;
+        editorconfig::parse(config, file_path)
+    };
+    match (load(LineEndings::Unix), load(LineEndings::Windows)) {
+        (Ok(config), Ok(other)) => Style {
+            config,
+            // Without `end_of_line`, each has what it started with.
+            keep_line_endings: config.line_endings != other.line_endings,
+        },
+        (Err(err), _) | (_, Err(err)) => {
             tracing::warn!(path = %file_path.display(), %err, "failed to load editorconfig for stylua");
-            default_config()
+            Style {
+                config: default_config(),
+                keep_line_endings: true,
+            }
         }
     }
 }
@@ -550,6 +555,26 @@ mod tests {
         assert_eq!(format(), None);
 
         let _ = fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn runner_follows_end_of_line_in_an_editorconfig() {
+        let dir = unique_temp_dir("evi-stylua-editorconfig");
+        fs::create_dir_all(&dir).unwrap();
+        let file = dir.join("hello.luau");
+        let mut runner = StyluaRunner::default();
+        let mut format = |settings: &str, source: &str| {
+            let settings = format!("root = true\n[*]\n{settings}\n");
+            fs::write(dir.join(".editorconfig"), settings).unwrap();
+            runner.format_text(&file, source, None).unwrap()
+        };
+        let (lf, crlf) = ("local x = 1\n", "local x = 1\r\n");
+        assert_eq!(format("end_of_line = crlf", lf).as_deref(), Some(crlf));
+        assert_eq!(format("end_of_line = lf", crlf).as_deref(), Some(lf));
+        assert_eq!(format("indent_style = tab", crlf), None);
+        assert_eq!(format("indent_style = tab", lf), None);
+
+        let _ = fs::remove_dir_all(&dir);
     }
 
     #[test]
