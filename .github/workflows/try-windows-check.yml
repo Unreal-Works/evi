@@ -1,0 +1,80 @@
+name: Try windows check
+on:
+  push:
+    branches: [try-windows-check]
+permissions:
+  contents: read
+jobs:
+  tests:
+    runs-on: windows-2022
+    timeout-minutes: 60
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          submodules: recursive
+      - id: done
+        uses: actions/cache@v6
+        with:
+          path: tested
+          key: tested-${{ hashFiles('src/**', 'tests/**', 'Cargo.lock') }}
+      - if: steps.done.outputs.cache-hit != 'true'
+        uses: actions-rust-lang/setup-rust-toolchain@v2
+        with:
+          build-warnings: warn
+          cache-key: tests
+      - if: steps.done.outputs.cache-hit != 'true'
+        env:
+          EVI_SKIP_LAUNCHER: 1
+          TEMP: ${{ runner.temp }}
+          TMP: ${{ runner.temp }}
+        run: |
+          cargo test --release --locked --no-fail-fast --test rustudio_web --test plugins --test dev --test settings --bin evi
+          touch tested
+  browsers:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [windows-2022, ubuntu-24.04, macos-15]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 60
+    defaults:
+      run:
+        shell: bash
+    env:
+      EVI_SKIP_LAUNCHER: 1
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          submodules: recursive
+      - if: runner.os == 'Linux'
+        run: sudo apt-get update && sudo apt-get install -y libasound2t64
+      - id: built
+        uses: actions/cache@v6
+        with:
+          path: built
+          key: built-${{ matrix.os }}-${{ hashFiles('src/**', 'Cargo.lock') }}
+      - if: steps.built.outputs.cache-hit != 'true'
+        uses: actions-rust-lang/setup-rust-toolchain@v2
+        with:
+          build-warnings: warn
+          cache-key: web
+      - if: steps.built.outputs.cache-hit != 'true'
+        run: |
+          cargo build --release --locked
+          mkdir -p built
+          cp target/release/evi* built/
+      - uses: actions/setup-node@v6
+        with:
+          node-version: 24
+      - run: |
+          mkdir ../trial
+          cp trial.mjs ../trial
+          cd ../trial
+          npm init -y > /dev/null
+          npm install playwright > /dev/null
+          npx playwright install firefox webkit > /dev/null 2>&1 || true
+      - run: node ../trial/trial.mjs
+        timeout-minutes: 15
