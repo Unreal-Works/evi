@@ -9,6 +9,8 @@
 #include <fcntl.h>
 #include <thread>
 #include <unistd.h>
+#else
+#include <vector>
 #endif
 
 int evi_luau_lsp_cxx_main(int argc, char** argv);
@@ -266,7 +268,22 @@ struct CerrRedirectGuard
 
 #endif
 
+#if defined(_WIN32)
+std::vector<std::string> g_args;
+#endif
+
 } // namespace
+
+#if defined(_WIN32)
+// main.cpp calls this instead of getUtf8CommandLineArgs, which returns evi's own arguments.
+namespace Luau::FileUtils
+{
+std::vector<std::string> evi_luau_lsp_args()
+{
+    return g_args;
+}
+} // namespace Luau::FileUtils
+#endif
 
 // Write directly to the pre-redirect stderr fd so tracing output never loops back into the pipe.
 extern "C" void evi_luau_lsp_write_stderr(const char* data, std::size_t len)
@@ -290,6 +307,7 @@ extern "C" int evi_luau_lsp_run(int argc, char** argv)
     StderrPipeGuard guard;
 #else
     CerrRedirectGuard guard;
+    g_args.assign(argv, argv + argc);
 #endif
     return evi_luau_lsp_cxx_main(argc, argv);
 }

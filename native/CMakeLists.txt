@@ -48,9 +48,10 @@ target_include_directories(evi_luau_lsp SYSTEM PRIVATE
 )
 
 # Rename main so luau-lsp can run in-process without colliding with evi's entry point.
+# On Windows it reads the arguments of the whole process, so that gets renamed too.
 set_source_files_properties(
     "${CMAKE_CURRENT_SOURCE_DIR}/../vendor/luau-lsp/src/main.cpp"
-    PROPERTIES COMPILE_DEFINITIONS "main=evi_luau_lsp_cxx_main"
+    PROPERTIES COMPILE_DEFINITIONS "main=evi_luau_lsp_cxx_main;getUtf8CommandLineArgs=evi_luau_lsp_args"
 )
 
 target_include_directories(evi_luau_lsp PRIVATE
