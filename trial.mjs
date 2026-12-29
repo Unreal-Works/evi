@@ -38,14 +38,14 @@ const gl = ['--ignore-gpu-blocklist', '--enable-unsafe-swiftshader'];
 const chrome = (channel, args = []) => () => chromium.launch({ channel, args: [...gl, ...args] });
 const linux = !win && !mac;
 const all = [
-  ['chrome', chrome('chrome')],
   ['chrome with a warm cache', chrome('chrome'), { twice: true }],
   ...(win ? [['edge', chrome('msedge')]] : []),
-  ...(linux ? [['no extra', chrome('chrome'), { query: '?extra=0' }]] : []),
-  ...(mac ? [['firefox', () => firefox.launch()], ['webkit', () => webkit.launch()]] : []),
+  ...(linux ? [['no extra', chrome('chrome'), { query: '?extra=0' }], ['chrome', chrome('chrome')]] : []),
+  ...(mac ? [['chrome', chrome('chrome')], ['firefox', () => firefox.launch()], ['webkit', () => webkit.launch()]] : []),
 ];
 for (const [name, launch, options = {}] of all) {
   for (const f of ['fromDisk', 'madeInBrowser']) fs.rmSync(path.join(shared, f + '.luau'), { force: true });
+  fs.rmSync(path.join(demo, 'build'), { recursive: true, force: true });
   await wait(1000);
   let b; try { b = await launch(); } catch (e) { console.log(name, 'no launch', e.message.slice(0, 200)); continue; }
   const lines = []; const t0 = Date.now(); const has = (s) => () => lines.some((l) => l.includes(s));
