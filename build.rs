@@ -31,6 +31,7 @@ fn main() {
         "Luau.Require",
         "Luau.Config",
         "Luau.Compiler",
+        "Luau.Inliner",
         "Luau.CodeGen",
         "Luau.VM",
         "Luau.Bytecode",

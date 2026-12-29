@@ -13,6 +13,7 @@ add_compile_definitions(
     "LUA_API=extern \"C\""
     "LUACODE_API=extern \"C\""
     "LUACODEGEN_API=extern \"C\""
+    "LUAJITINLINER_API=extern \"C\""
     LUAI_MAXCSTACK=1000000
 )
 
@@ -60,5 +61,6 @@ target_link_libraries(evi_luau_lsp PRIVATE
     Luau.Analysis
     Luau.Ast
     Luau.Require
+    Luau.Inliner
     Luau.VM
 )
