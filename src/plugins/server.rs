@@ -310,7 +310,8 @@ fn load(lua: &Lua, file: &Path) -> Result<LuaFunction> {
     if module.file_name().is_some_and(|name| name == "init") {
         module.pop();
     }
-    let chunk = lua.load(source).set_name(format!("@{}", module.display()));
+    let name = module.display().to_string().replace('\\', "/");
+    let chunk = lua.load(source).set_name(format!("@{name}"));
     Ok(chunk.into_function()?)
 }
 
