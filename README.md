@@ -26,3 +26,4 @@ Third party notices:
 - Jest Roblox (MIT, [notice](vendor/jest-roblox/LICENSES))
 - [jest-roblox-cli](https://github.com/christopher-buss/jest-roblox-cli) (MIT, [notice](src/testing/coverage/LICENSE-jest-roblox-cli))
 - [rblxsync](https://github.com/dig1t/rblxsync) (MIT, [notice](licenses/rblxsync.txt))
+- [luau0-src](https://github.com/mlua-rs/luau0-src-rs) (MIT, [notice](licenses/luau0-src.txt))

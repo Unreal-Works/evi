@@ -7,6 +7,7 @@
 - [Install evi](install.md)
 - [Start a project](start.md)
 - [Develop in Studio](dev.md)
+- [Plugins](plugins.md)
 - [Assets](assets.md)
 - [Packages](packages.md)
 - [Check your code](check.md)

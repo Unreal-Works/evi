@@ -44,6 +44,27 @@ pub struct EviConfig {
     pub test: TestConfig,
     /// What the game has on Roblox, and the module that names it.
     pub rbx: RbxConfig,
+    /// The project's own additions to `evi dev`, each with a name of your own.
+    pub plugins: BTreeMap<String, PluginConfig>,
+}
+
+/// A folder with a `server.luau`, a `studio.luau` or both.
+#[derive(Debug, Clone, Serialize, Deserialize, JsonSchema)]
+#[serde(
+    untagged,
+    expecting = "expected a folder, or a table with `path` and `options`"
+)]
+pub enum PluginConfig {
+    /// The folder.
+    Folder(PathBuf),
+    WithOptions {
+        /// The folder.
+        path: PathBuf,
+        /// Whatever the plugin wants to know, as `options` on both sides.
+        #[serde(default)]
+        #[schemars(with = "BTreeMap<String, serde_json::Value>")]
+        options: toml::Table,
+    },
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, JsonSchema)]
@@ -898,6 +919,11 @@ impl EviConfig {
     pub fn luau_lsp(&self) -> LuauLspConfig {
         let mut settings = self.analyze.clone();
         settings.aliases = self.configured_aliases();
+        // Without them, types are missing but everything else still works.
+        match crate::plugins::analysis_aliases(self, Path::new(".")) {
+            Ok(aliases) => settings.aliases.extend(aliases),
+            Err(err) => tracing::warn!("no types for plugins: {err:#}"),
+        }
         LuauLspConfig {
             tool: self.tools.luau_lsp.clone(),
             settings,

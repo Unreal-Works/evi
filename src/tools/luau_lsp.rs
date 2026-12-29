@@ -708,16 +708,20 @@ pub fn analyze_with_summaries(
 pub fn materialize_roblox_definitions() -> Result<PathBuf> {
     let cache_dir = std::env::temp_dir().join("evi-luau-defs");
     let defs_path = cache_dir.join("globalTypes.None.d.luau");
+    let size = EMBEDDED_ROBLOX_DEFS.len() + crate::plugins::TYPES.len();
 
     let up_to_date = fs::metadata(&defs_path)
-        .map(|meta| meta.len() == EMBEDDED_ROBLOX_DEFS.len() as u64)
+        .map(|meta| meta.len() == size as u64)
         .unwrap_or(false);
 
     if !up_to_date {
         fs::create_dir_all(&cache_dir)
             .with_context(|| format!("failed to create {}", cache_dir.display()))?;
-        fs::write(&defs_path, EMBEDDED_ROBLOX_DEFS)
-            .with_context(|| format!("failed to write {}", defs_path.display()))?;
+        fs::write(
+            &defs_path,
+            [EMBEDDED_ROBLOX_DEFS, crate::plugins::TYPES].concat(),
+        )
+        .with_context(|| format!("failed to write {}", defs_path.display()))?;
     }
 
     Ok(defs_path)

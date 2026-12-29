@@ -120,6 +120,23 @@ lint_on_sync = false
 intercept_open = true
 ```
 
+## Plugins
+
+[Plugins](plugins.md) each have a name of your own, for the folder that they are in:
+
+```toml
+[plugins]
+# datastore = "plugins/datastore"
+```
+
+With options, which are up to the plugin:
+
+```toml
+[plugins.datastore]
+path = "plugins/datastore"
+options = { folder = "data" }
+```
+
 ## Roblox
 
 What [`evi rbx`](rbx.md) needs to know:

@@ -290,14 +290,10 @@ fn build_place(
     }
     let place = if config.tools.rojo.bin.is_none() && config.tools.rojo.args.is_empty() {
         let project_root = std::env::current_dir().context("failed to get working directory")?;
-        let alias_hook = crate::aliases::tree_hook(
-            project_root,
-            config.project.src_dirs.clone(),
-            config.configured_aliases(),
-        );
+        let tree_hook = crate::plugins::tree_hook(config, project_root);
         let project_path = project.unwrap_or(&config.project.rojo_project);
         commands::quietly(verbose, || {
-            Place::build_in_memory(project_path, Some(alias_hook))
+            Place::build_in_memory(project_path, Some(tree_hook))
         })?
     } else {
         let built = work_dir.join("built.rbxl");

@@ -73,6 +73,11 @@ These stay in Studio only:
 `evi dev --no-syncback` turns writing back off for one session, and `syncback = false`
 under `[bridge]` for good.
 
+## Your own logic
+
+[Plugins](plugins.md) add to both ends of the connection: endpoints that the game can
+call, and code that runs in Studio.
+
 ## Which Studio opens
 
 - **Windows and macOS:** the installed Studio.

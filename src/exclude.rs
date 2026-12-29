@@ -11,6 +11,7 @@ use librojo::{AppliedPatchSet, PatchSet, PatchUpdate, RojoTree, TreeHook, apply_
 use rbx_dom_weak::types::Ref;
 use rbx_dom_weak::ustr;
 
+use crate::aliases::chain;
 use crate::config::BuildConfig;
 use crate::testing::place::{is_luau, is_script_class, short_path};
 
@@ -32,17 +33,7 @@ pub fn tree_hook(config: &BuildConfig, project_root: &Path, next: TreeHook) -> R
             .canonicalize()
             .unwrap_or_else(|_| project_root.to_path_buf()),
     };
-    Ok(Arc::new(move |tree| {
-        match (exclusions.apply(tree), next(tree)) {
-            (Some(mut first), Some(second)) => {
-                first.removed.extend(second.removed);
-                first.added.extend(second.added);
-                first.updated.extend(second.updated);
-                Some(first)
-            }
-            (first, second) => first.or(second),
-        }
-    }))
+    Ok(chain(Arc::new(move |tree| exclusions.apply(tree)), next))
 }
 
 /// As in .gitignore, a pattern without a slash matches at any depth, one that

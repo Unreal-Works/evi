@@ -11,6 +11,7 @@ mod launcher;
 mod lock;
 mod lsp;
 mod parallel;
+mod plugins;
 mod rbx;
 mod rojo_bridge;
 mod rustudio;

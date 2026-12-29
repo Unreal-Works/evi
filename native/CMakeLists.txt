@@ -7,6 +7,15 @@ set(LUAU_WERROR OFF CACHE BOOL "" FORCE)
 set(LSP_WERROR OFF CACHE BOOL "" FORCE)
 set(LSP_BUILD_WITH_SENTRY OFF CACHE BOOL "" FORCE)
 
+# The Luau in here also runs evi's plugins, through mlua. These are what mlua builds
+# Luau with, and have to be the same for everything that uses it.
+add_compile_definitions(
+    "LUA_API=extern \"C\""
+    "LUACODE_API=extern \"C\""
+    "LUACODEGEN_API=extern \"C\""
+    LUAI_MAXCSTACK=1000000
+)
+
 add_subdirectory(
     "${CMAKE_CURRENT_SOURCE_DIR}/../vendor/luau-lsp"
     "${CMAKE_CURRENT_BINARY_DIR}/luau-lsp"
@@ -18,6 +27,7 @@ add_library(evi_luau_lsp STATIC
     "${CMAKE_CURRENT_SOURCE_DIR}/luau_lsp_shim.cpp"
     "${CMAKE_CURRENT_SOURCE_DIR}/luau_coverage.cpp"
     "${CMAKE_CURRENT_SOURCE_DIR}/luau_globals.cpp"
+    "${CMAKE_CURRENT_SOURCE_DIR}/mlua_extra.cpp"
 )
 
 target_compile_features(evi_luau_lsp PUBLIC cxx_std_17)
@@ -42,4 +52,13 @@ set_source_files_properties(
     PROPERTIES COMPILE_DEFINITIONS "main=evi_luau_lsp_cxx_main"
 )
 
-target_link_libraries(evi_luau_lsp PRIVATE Luau.LanguageServer Luau.Analysis Luau.Ast)
+target_include_directories(evi_luau_lsp PRIVATE
+    "${CMAKE_CURRENT_SOURCE_DIR}/../vendor/luau-lsp/luau/VM/src"
+)
+target_link_libraries(evi_luau_lsp PRIVATE
+    Luau.LanguageServer
+    Luau.Analysis
+    Luau.Ast
+    Luau.Require
+    Luau.VM
+)

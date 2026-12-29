@@ -6,6 +6,7 @@ you would otherwise install one by one.
 | Feature                                 | Run                   | Built on                 |
 | --------------------------------------- | --------------------- | ------------------------ |
 | [Sync files with Studio](dev.md)        | `evi dev`             | Rojo                     |
+| [Add your own logic to it](plugins.md)  | `evi dev`             | Lune                     |
 | [Build a place](start.md#build-a-place) | `evi build`           | Rojo                     |
 | [Use images and sounds](assets.md)      | `evi dev`             | Asphalt                  |
 | [Install packages](packages.md)         | `evi add`, `evi sync` | Wally                    |
