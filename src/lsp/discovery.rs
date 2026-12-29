@@ -200,7 +200,13 @@ fn pick_project_json(dir: &Path) -> Option<PathBuf> {
 }
 
 fn build_project(dir: &Path, project_file: PathBuf, rel_sourcemap: PathBuf) -> DiscoveredProject {
-    let root = fs::canonicalize(dir).unwrap_or_else(|_| dir.to_path_buf());
+    // On Windows, the canonical path starts with `\\?\`, unlike the one that the editor has.
+    let root = if cfg!(windows) {
+        std::path::absolute(dir)
+    } else {
+        fs::canonicalize(dir)
+    }
+    .unwrap_or_else(|_| dir.to_path_buf());
     let name = root
         .file_name()
         .and_then(|n| n.to_str())
@@ -222,9 +228,18 @@ fn build_project(dir: &Path, project_file: PathBuf, rel_sourcemap: PathBuf) -> D
     }
 }
 
-/// Normalize a file URI by removing trailing slashes (except for the bare root)
-/// so prefix matching aligns with luau-lsp's WorkspaceFolder lookup.
+/// Write a file URI the way that `path_to_file_uri` does, because editors and
+/// luau-lsp encode them differently: `file:///d%3A/game` is `file:///D:/game`.
 pub fn normalize_uri(uri: &str) -> String {
+    match file_uri_to_path(uri) {
+        Some(path) => path_to_file_uri(&path),
+        None => trim_uri(uri),
+    }
+}
+
+/// Remove trailing slashes (except for the bare root) so prefix matching aligns
+/// with luau-lsp's WorkspaceFolder lookup.
+fn trim_uri(uri: &str) -> String {
     let trimmed = uri.trim_end_matches('/');
     if trimmed == "file:" {
         "file:///".to_string()
@@ -258,14 +273,17 @@ pub fn file_uri_to_path(uri: &str) -> Option<PathBuf> {
 
 /// Convert a local filesystem path into a normalized file:// URI.
 pub fn path_to_file_uri(path: &Path) -> String {
-    let raw = path.to_string_lossy().replace('\\', "/");
+    let mut raw = path.to_string_lossy().replace('\\', "/");
+    if cfg!(windows) && raw.as_bytes().get(1) == Some(&b':') {
+        raw[..1].make_ascii_lowercase();
+    }
     let with_leading_slash = if raw.starts_with('/') {
         raw
     } else {
         format!("/{raw}")
     };
     let encoded = percent_encode_path(&with_leading_slash);
-    normalize_uri(&format!("file://{encoded}"))
+    trim_uri(&format!("file://{encoded}"))
 }
 
 fn percent_decode(input: &str) -> Option<String> {
@@ -330,6 +348,21 @@ mod tests {
         let uri = path_to_file_uri(&path);
         assert_eq!(uri, "file:///home/user/my%20project/examples/demo");
         assert_eq!(file_uri_to_path(&uri), Some(path));
+        assert_eq!(
+            normalize_uri("file:///home/%75ser/my%20project/examples/demo/"),
+            uri
+        );
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn a_drive_can_be_written_in_several_ways() {
+        let game = path_to_file_uri(Path::new("D:\\my game"));
+        assert_eq!(game, "file:///d:/my%20game");
+        for uri in ["file:///d%3A/my%20game", "file:///D:/my%20game/"] {
+            assert_eq!(normalize_uri(uri), game);
+        }
+        assert!(Path::new("d:/game/src").starts_with("D:\\game"));
     }
 
     #[test]

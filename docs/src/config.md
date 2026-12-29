@@ -293,7 +293,6 @@ For `evi fmt`. This takes everything that
 [fmt]
 syntax = "Luau"
 column_width = 120
-line_endings = "Unix"
 indent_type = "Tabs"
 indent_width = 4
 quote_style = "AutoPreferDouble"
@@ -303,6 +302,9 @@ space_after_function_names = "Never"
 block_newline_gaps = "Never"
 sort_requires = { enabled = false }
 ```
+
+Files keep the line endings that they have. To give all of them the same ones, set
+`line_endings` to `"Unix"` or `"Windows"`.
 
 evi doesn't use these if there is a `stylua.toml` or `.stylua.toml` next to `evi.toml`.
 

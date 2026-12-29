@@ -10,6 +10,7 @@
 #include <thread>
 #include <unistd.h>
 #else
+#include <clocale>
 #include <vector>
 #endif
 
@@ -308,6 +309,8 @@ extern "C" int evi_luau_lsp_run(int argc, char** argv)
 #else
     CerrRedirectGuard guard;
     g_args.assign(argv, argv + argc);
+    // luau-lsp takes the working directory for UTF-8, which it otherwise isn't.
+    std::setlocale(LC_CTYPE, ".UTF8");
 #endif
     return evi_luau_lsp_cxx_main(argc, argv);
 }

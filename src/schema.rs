@@ -177,9 +177,8 @@ pub fn fmt(_: &mut SchemaGenerator) -> Schema {
                 "default": 120,
             },
             "line_endings": {
-                "description": "LF for Unix, CRLF for Windows.",
+                "description": "LF for Unix, CRLF for Windows. Files keep theirs without this.",
                 "enum": ["Unix", "Windows"],
-                "default": "Unix",
             },
             "indent_type": {
                 "description": "What to indent with.",

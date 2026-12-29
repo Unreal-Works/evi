@@ -8,7 +8,7 @@ use std::ops::Range;
 
 use similar::{Algorithm, DiffTag, TextDiff};
 pub use stylua_lib::Range as StyluaRange;
-use stylua_lib::{Config, LuaVersion, OutputVerification, editorconfig, format_code};
+use stylua_lib::{Config, LineEndings, LuaVersion, OutputVerification, editorconfig, format_code};
 use walkdir::WalkDir;
 
 use crate::config::{StyleSections, ToolEntry};
@@ -17,6 +17,7 @@ use crate::tools::formatted::Formatted;
 use crate::{parallel, tools};
 
 const CONFIG_FILES: &[&str] = &["stylua.toml", ".stylua.toml"];
+const LINE_ENDINGS: &str = "line_endings";
 
 pub fn run_with_summaries(
     entry: &ToolEntry,
@@ -52,7 +53,7 @@ pub fn run_with_summaries(
     if config_path.is_none() {
         tools::warn_about_unused_settings("fmt", settings, CONFIG_FILES);
     }
-    let config = load_config(settings, config_path.as_deref())?;
+    let style = load_style(settings, config_path.as_deref())?;
     let mut reporter = Reporter::stderr();
     let files: Vec<PathBuf> = targets
         .iter()
@@ -60,7 +61,7 @@ pub fn run_with_summaries(
         .collect();
     let total_files = files.len();
     let mut changed_files = 0usize;
-    let mut known = Formatted::load(&config);
+    let mut known = Formatted::load(&style);
 
     // Formatting is nearly all of the work. Reporting and writing stay in order.
     let results = parallel::map(&files, |file_path| {
@@ -70,7 +71,7 @@ pub fn run_with_summaries(
         if known.contains(file_path, &hash) {
             return Ok(None);
         }
-        let formatted = format_code(&source, config, None, OutputVerification::None);
+        let formatted = style.format(&source, None);
         anyhow::Ok(Some((source, hash, formatted)))
     });
 
@@ -257,21 +258,59 @@ pub fn run_raw(entry: &ToolEntry, settings: &toml::Table, extra_args: &[String])
 
 /// Format generated code the way that `evi fmt` would.
 pub fn format_generated(settings: &toml::Table, source: &str) -> Result<String> {
-    let config = load_config(settings, None)?;
-    format_code(source, config, None, OutputVerification::None)
+    load_style(settings, None)?
+        .format(source, None)
         .context("failed to format generated code")
 }
 
-struct CachedConfig {
-    mtime: Option<SystemTime>,
+/// StyLua's settings, and whether files keep their line endings.
+#[derive(Debug, Clone, Copy)]
+pub struct Style {
     config: Config,
+    /// The case without a `line_endings` setting, because Git for Windows checks
+    /// files out with CRLF.
+    keep_line_endings: bool,
+}
+
+impl Style {
+    fn new(config: Config) -> Self {
+        Self {
+            config,
+            keep_line_endings: true,
+        }
+    }
+
+    fn format(
+        &self,
+        source: &str,
+        range: Option<StyluaRange>,
+    ) -> Result<String, stylua_lib::Error> {
+        let mut config = self.config;
+        if self.keep_line_endings {
+            config.line_endings = line_endings(source);
+        }
+        format_code(source, config, range, OutputVerification::None)
+    }
+}
+
+/// What the first line of `source` ends with.
+fn line_endings(source: &str) -> LineEndings {
+    match source.split_once('\n') {
+        Some((line, _)) if line.ends_with('\r') => LineEndings::Windows,
+        _ => LineEndings::Unix,
+    }
+}
+
+struct CachedStyle {
+    mtime: Option<SystemTime>,
+    style: Style,
 }
 
 /// Reusable stylua runner that resolves the nearest stylua.toml, .stylua.toml or
 /// evi.toml for each file and caches parsed configs with mtime-based reloading.
 #[derive(Default)]
 pub struct StyluaRunner {
-    cache: HashMap<Option<PathBuf>, CachedConfig>,
+    cache: HashMap<Option<PathBuf>, CachedStyle>,
 }
 
 impl StyluaRunner {
@@ -281,8 +320,8 @@ impl StyluaRunner {
         source: &str,
         range: Option<StyluaRange>,
     ) -> Result<Option<String>> {
-        let config = self.config_for_file(file_path)?;
-        match format_code(source, config, range, OutputVerification::None) {
+        let style = self.style_for_file(file_path)?;
+        match style.format(source, range) {
             Ok(formatted) if formatted == source => Ok(None),
             Ok(formatted) => Ok(Some(formatted)),
             // Skip syntax errors here because luau-lsp already reports them accurately.
@@ -293,10 +332,10 @@ impl StyluaRunner {
         }
     }
 
-    fn config_for_file(&mut self, file_path: &Path) -> Result<Config> {
+    fn style_for_file(&mut self, file_path: &Path) -> Result<Style> {
         let config_path = tools::closest_settings(file_path, CONFIG_FILES);
         let Some(ref path) = config_path else {
-            return Ok(load_editorconfig_or_default(file_path));
+            return Ok(Style::new(load_editorconfig_or_default(file_path)));
         };
 
         let mtime = fs::metadata(path).ok().and_then(|m| m.modified().ok());
@@ -306,17 +345,16 @@ impl StyluaRunner {
         };
 
         if needs_reload {
-            let config = parse_config_file(path)?;
-            self.cache
-                .insert(config_path, CachedConfig { mtime, config });
-            return Ok(config);
+            let style = parse_style_file(path)?;
+            self.cache.insert(config_path, CachedStyle { mtime, style });
+            return Ok(style);
         }
 
         Ok(self
             .cache
             .get(&config_path)
             .expect("stylua config cache entry was just populated")
-            .config)
+            .style)
     }
 }
 
@@ -328,7 +366,7 @@ fn default_config() -> Config {
 }
 
 /// The settings under [fmt] in evi.toml, on top of the defaults.
-pub fn parse_settings(settings: &toml::Table) -> Result<Config> {
+pub fn parse_settings(settings: &toml::Table) -> Result<Style> {
     let mut config: Config = settings
         .clone()
         .try_into()
@@ -336,7 +374,10 @@ pub fn parse_settings(settings: &toml::Table) -> Result<Config> {
     if !settings.contains_key("syntax") {
         config.syntax = default_config().syntax;
     }
-    Ok(config)
+    Ok(Style {
+        config,
+        keep_line_endings: !settings.contains_key(LINE_ENDINGS),
+    })
 }
 
 fn load_editorconfig_or_default(file_path: &Path) -> Config {
@@ -349,21 +390,27 @@ fn load_editorconfig_or_default(file_path: &Path) -> Config {
     }
 }
 
-fn parse_config_file(path: &Path) -> Result<Config> {
+fn parse_style_file(path: &Path) -> Result<Style> {
     if tools::is_evi_toml(path) {
         return parse_settings(&StyleSections::read(path)?.fmt);
     }
     let raw =
         fs::read_to_string(path).with_context(|| format!("failed to read {}", path.display()))?;
-    toml::from_str(&raw).with_context(|| format!("failed to parse {}", path.display()))
+    let parse = || {
+        anyhow::Ok(Style {
+            config: toml::from_str(&raw)?,
+            keep_line_endings: !toml::from_str::<toml::Table>(&raw)?.contains_key(LINE_ENDINGS),
+        })
+    };
+    parse().with_context(|| format!("failed to parse {}", path.display()))
 }
 
-fn load_config(settings: &toml::Table, explicit: Option<&Path>) -> Result<Config> {
+fn load_style(settings: &toml::Table, explicit: Option<&Path>) -> Result<Style> {
     let own = explicit
         .map(PathBuf::from)
         .or_else(|| tools::own_settings(CONFIG_FILES));
     match own {
-        Some(path) => parse_config_file(&path),
+        Some(path) => parse_style_file(&path),
         None => parse_settings(settings),
     }
 }
@@ -508,9 +555,12 @@ mod tests {
     #[test]
     fn settings_start_from_luau_and_reject_typos() {
         let parse = |settings: &str| parse_settings(&toml::from_str(settings).unwrap());
-        assert_eq!(parse("column_width = 80").unwrap().syntax, LuaVersion::Luau);
         assert_eq!(
-            parse("syntax = \"Lua51\"").unwrap().syntax,
+            parse("column_width = 80").unwrap().config.syntax,
+            LuaVersion::Luau
+        );
+        assert_eq!(
+            parse("syntax = \"Lua51\"").unwrap().config.syntax,
             LuaVersion::Lua51
         );
         let err = format!("{:#}", parse("column_widht = 80").unwrap_err());

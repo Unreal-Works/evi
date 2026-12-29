@@ -7,9 +7,8 @@ use std::fs;
 use std::path::{Path, PathBuf};
 use std::time::UNIX_EPOCH;
 
-use stylua_lib::Config;
-
 use crate::cache;
+use crate::tools::stylua::Style;
 
 /// The formatted files of one project.
 ///
@@ -27,10 +26,10 @@ pub struct Formatted {
 impl Formatted {
     /// What is known about the project in the current directory. Without a
     /// readable cache, that is nothing.
-    pub fn load(config: &Config) -> Self {
+    pub fn load(style: &Style) -> Self {
         Self::at(
             cache::project_file("fmt"),
-            &format!("{} {config:?}", this_evi()),
+            &format!("{} {style:?}", this_evi()),
         )
     }
 

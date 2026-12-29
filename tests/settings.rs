@@ -136,6 +136,22 @@ fn a_typo_is_an_error() {
 }
 
 #[test]
+fn line_endings_stay_unless_they_are_set() {
+    let project = Project::new();
+    project.write(FILE, "local a = 1\r\n\r\nreturn a\r\n");
+    passes(&project, &["fmt", "--check"]);
+    project.write(FILE, "local   a = 1\r\n\r\nreturn a\r\n");
+    fails(&project, &["fmt", "--check"], "expected `local a = 1`");
+    passes(&project, &["fmt"]);
+    assert_eq!(project.read(FILE), "local a = 1\r\n\r\nreturn a\r\n");
+
+    configure(&project, "[fmt]\nline_endings = \"Unix\"");
+    fails(&project, &["fmt", "--check"], "not formatted");
+    passes(&project, &["fmt"]);
+    assert_eq!(project.read(FILE), "local a = 1\n\nreturn a\n");
+}
+
+#[test]
 fn the_generated_module_has_the_same_format() {
     let project = Project::new();
     configure(&project, "[fmt]\nindent_type = \"Spaces\"");
@@ -148,10 +164,6 @@ fn the_generated_module_has_the_same_format() {
 /// Opens `file` in `evi lsp` run from the project's folder. Returns the edits of
 /// formatting it, and every message about it until then.
 fn open_in_editor(project: &Project, file: &str) -> (serde_json::Value, String) {
-    let uri = |path: &std::path::Path| {
-        let path = path.canonicalize().expect("path");
-        format!("file://{}", path.display())
-    };
     let root = uri(&project.path(""));
     let document = uri(&project.path(file));
     let mut child = project
@@ -227,7 +239,6 @@ fn open_in_editor(project: &Project, file: &str) -> (serde_json::Value, String) 
     (edits, format!("{lints}{types}"))
 }
 
-#[cfg(unix)]
 #[test]
 fn the_editor_agrees() {
     let project = Project::new();

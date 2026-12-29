@@ -3,7 +3,7 @@
 
 use std::env;
 use std::fs;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::process::{Command, Output};
 use std::sync::atomic::{AtomicU32, Ordering};
 
@@ -100,6 +100,20 @@ impl Drop for Project {
     fn drop(&mut self) {
         let _ = fs::remove_dir_all(&self.root);
     }
+}
+
+/// The URI that VS Code has for a file in the temp dir, which doesn't have to exist.
+pub fn uri(path: &Path) -> String {
+    if cfg!(windows) {
+        let path = path.display().to_string().replace('\\', "/");
+        let (drive, rest) = path.split_once(':').expect("drive");
+        return format!("file:///{}%3A{rest}", drive.to_ascii_lowercase());
+    }
+    let root = env::temp_dir();
+    let real = root.canonicalize().expect("temp dir");
+    let path = path.strip_prefix(&root).expect("path in temp dir");
+    let path: PathBuf = real.join(path).components().collect();
+    format!("file://{}", path.display())
 }
 
 pub fn text(output: &Output) -> String {
