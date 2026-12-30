@@ -1,7 +1,7 @@
 use std::fs;
 use std::net::IpAddr;
 use std::path::{Path, PathBuf};
-use std::sync::Arc;
+use std::sync::{Arc, Mutex, PoisonError};
 
 use anyhow::{Context, Result, bail};
 
@@ -217,14 +217,11 @@ pub async fn dev(
     // be offered when Studio opens a local place that evi can stamp. When
     // restarting evi dev for the same project, restore the previous ticket so
     // an already open Studio launched by evi can reconnect.
-    let web = &config.rustudio.experimental_web;
     let launch = match &place {
         _ if !studio_cfg.auto_connect => None,
-        None if !web.enabled => {
-            LaunchTicket::load_existing(&project_path, host, listen_port).map(Arc::new)
-        }
+        None => LaunchTicket::load_existing(&project_path, host, listen_port).map(Arc::new),
         Some((Place::Cloud { .. }, _)) => None,
-        None | Some((Place::Local(_), _)) => {
+        Some((Place::Local(_), _)) => {
             match LaunchTicket::load_or_generate(&project_path, host, listen_port) {
                 Ok(ticket) => Some(Arc::new(ticket)),
                 Err(err) => {
@@ -243,18 +240,36 @@ pub async fn dev(
     let project_root = std::env::current_dir().context("failed to get working directory")?;
     let tree_hook = plugins::tree_hook(config, project_root);
     let build_hook = Arc::clone(&tree_hook);
+    // Studio and Rustudio web can both need the place at the same time.
+    let place_lock = Arc::new(Mutex::new(()));
+    let web = &config.rustudio.experimental_web;
+    let web_launch = match web.enabled {
+        true => match LaunchTicket::load_or_generate_web(&project_path, host, listen_port) {
+            Ok(ticket) => Some(Arc::new(ticket)),
+            Err(err) => {
+                tracing::warn!(%err, "Rustudio web won't connect by itself");
+                None
+            }
+        },
+        false => None,
+    };
     let rustudio_web = match web.enabled {
         true => {
             let place = studio::local_place_file(config);
             let (rojo, project) = (rojo_entry.clone(), project_path.clone());
             let (output, hook) = (place.clone(), Arc::clone(&tree_hook));
+            let lock = Arc::clone(&place_lock);
             let settings = rustudio_web::Settings {
                 place,
-                build: Box::new(move || {
+                ensure_place: Box::new(move || {
+                    let _guard = lock.lock().unwrap_or_else(PoisonError::into_inner);
+                    if output.exists() {
+                        return Ok(());
+                    }
                     let hook = Some(Arc::clone(&hook));
                     tools::rojo::build(&rojo, &project, &output, &[], hook)
                 }),
-                launch: launch.clone(),
+                launch: web_launch.clone(),
                 host,
                 port: listen_port,
                 studio_plugins: web.studio_plugins,
@@ -264,8 +279,13 @@ pub async fn dev(
         false => None,
     };
     let web_url = rustudio_web.as_ref().map(|web| web.url());
-    let evi_hook =
-        rojo_bridge::build_rojo_hook(syncback_enabled, launch.clone(), plugins, rustudio_web);
+    let opens_web = web.auto_open && open_override != Some(false);
+    let launches = [&launch, &web_launch]
+        .into_iter()
+        .flatten()
+        .cloned()
+        .collect();
+    let evi_hook = rojo_bridge::build_rojo_hook(syncback_enabled, launches, plugins, rustudio_web);
 
     tokio::task::spawn_blocking(move || {
         tools::rojo::serve_in_process(
@@ -284,9 +304,13 @@ pub async fn dev(
             );
             if let Some(url) = &web_url {
                 tracing::info!("Rustudio web (experimental) is at {url}");
+                if opens_web {
+                    let (url, launch) = (url.clone(), web_launch.clone());
+                    std::thread::spawn(move || open_rustudio_web(&url, launch.as_deref()));
+                }
             }
             let Some((place, problem)) = place else {
-                if launch.as_ref().is_some_and(|launch| launch.is_reattaching()) {
+                if launch.is_some() {
                     tracing::info!(
                         "ready for the existing Roblox Studio launched by evi to reconnect"
                     );
@@ -306,6 +330,7 @@ pub async fn dev(
             let rojo_entry = rojo_entry.clone();
             let studio_cfg = studio_cfg.clone();
             let build_hook = Arc::clone(&build_hook);
+            let place_lock = Arc::clone(&place_lock);
             std::thread::spawn(move || {
                 if let Some(ticket) = &launch {
                     if ticket.is_reattaching() {
@@ -327,13 +352,8 @@ pub async fn dev(
                     }
                 }
 
-                if let Some(url) = web_url {
-                    if let Err(err) = opener::open(&url) {
-                        tracing::warn!("failed to open a browser, open {url} yourself: {err}");
-                    }
-                    return;
-                }
-
+                // Rustudio web gets the place once it's complete.
+                let guard = place_lock.lock().unwrap_or_else(PoisonError::into_inner);
                 if let Place::Local(file) = &place
                     && !file.exists()
                 {
@@ -357,6 +377,7 @@ pub async fn dev(
                 if let (Place::Local(file), Some(ticket)) = (&place, &launch) {
                     stamp_place(ticket, file, host, listen_port);
                 }
+                drop(guard);
 
                 match (studio::open_place(&place, &studio_cfg, &rustudio_cfg), &place) {
                     (Ok(_), Place::Cloud { place_id, .. }) => tracing::info!(
@@ -370,6 +391,19 @@ pub async fn dev(
     })
     .await
     .context("Rojo serve task panicked")?
+}
+
+/// Open Rustudio web, unless there is still a tab with it from before evi restarted.
+fn open_rustudio_web(url: &str, launch: Option<&LaunchTicket>) {
+    if launch.is_some_and(|launch| {
+        launch.is_reattaching() && launch.wait_for_reclaim(RECONNECT_GRACE_PERIOD)
+    }) {
+        tracing::info!("reconnected to Rustudio web in the browser");
+        return;
+    }
+    if let Err(err) = opener::open(url) {
+        tracing::warn!("failed to open a browser, open {url} yourself: {err}");
+    }
 }
 
 /// Make sure the installed plugin is the one of this evi. A failure only costs

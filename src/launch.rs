@@ -43,6 +43,11 @@ pub const RECONNECT_GRACE_PERIOD: Duration = Duration::from_secs(6);
 /// Bumped if the payload shape changes so older plugins ignore newer stamps.
 const PAYLOAD_VERSION: u32 = 1;
 
+/// What the files with saved launches start with, since Studio and Rustudio web can be
+/// open for the same project.
+const STUDIO: &str = "launch";
+const RUSTUDIO_WEB: &str = "launch-web";
+
 const TOKEN_BYTES: usize = 32;
 const MAX_CLAIM_ID_LEN: usize = 128;
 
@@ -73,10 +78,10 @@ struct LaunchPersistence {
 }
 
 impl LaunchPersistence {
-    fn for_project(project_path: &Path, host: IpAddr, port: u16) -> Result<Self> {
+    fn for_project(name: &str, project_path: &Path, host: IpAddr, port: u16) -> Result<Self> {
         let project = canonical_project_key(project_path)?;
         let hash = blake3_legacy::hash(project.as_bytes()).to_hex();
-        let path = state_dir().join(format!("launch-{hash}.json"));
+        let path = state_dir().join(format!("{name}-{hash}.json"));
         Ok(Self {
             path,
             project,
@@ -252,7 +257,13 @@ impl LaunchTicket {
     /// Load a matching persisted launch for this project so an already open
     /// Studio can reclaim it, or generate a fresh ticket if none is saved.
     pub fn load_or_generate(project_path: &Path, host: IpAddr, port: u16) -> Result<Self> {
-        let persistence = LaunchPersistence::for_project(project_path, host, port)?;
+        let persistence = LaunchPersistence::for_project(STUDIO, project_path, host, port)?;
+        Ok(Self::load_or_generate_with_persistence(persistence)?)
+    }
+
+    /// The same for Rustudio web, which connects next to a Studio.
+    pub fn load_or_generate_web(project_path: &Path, host: IpAddr, port: u16) -> Result<Self> {
+        let persistence = LaunchPersistence::for_project(RUSTUDIO_WEB, project_path, host, port)?;
         Ok(Self::load_or_generate_with_persistence(persistence)?)
     }
 
@@ -260,7 +271,7 @@ impl LaunchTicket {
     /// `evi dev` is configured not to open Studio itself, so it can still talk
     /// to a Studio instance it launched earlier in the same project.
     pub fn load_existing(project_path: &Path, host: IpAddr, port: u16) -> Option<Self> {
-        let persistence = LaunchPersistence::for_project(project_path, host, port).ok()?;
+        let persistence = LaunchPersistence::for_project(STUDIO, project_path, host, port).ok()?;
         Self::load_existing_with_persistence(persistence)
     }
 

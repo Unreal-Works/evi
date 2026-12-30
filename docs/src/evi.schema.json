@@ -1126,9 +1126,14 @@
       "additionalProperties": false,
       "description": "Experimental, so this can change or go away in any version of evi.",
       "properties": {
+        "auto_open": {
+          "default": false,
+          "description": "Open it in the browser with `evi dev`. This doesn't change whether Studio opens, which is up to `studio.auto_open`.",
+          "type": "boolean"
+        },
         "enabled": {
           "default": false,
-          "description": "Serve it with `evi dev`, and open it instead of Studio. evi downloads it the first time.",
+          "description": "Serve it with `evi dev`. evi downloads it the first time.",
           "type": "boolean"
         },
         "studio_plugins": {

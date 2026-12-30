@@ -33,7 +33,7 @@ const BODY: &str = "<body>";
 pub struct Settings {
     pub place: PathBuf,
     /// Makes the place when there is none yet.
-    pub build: Box<dyn Fn() -> Result<()> + Send + Sync>,
+    pub ensure_place: Box<dyn Fn() -> Result<()> + Send + Sync>,
     pub launch: Option<Arc<LaunchTicket>>,
     pub host: IpAddr,
     pub port: u16,
@@ -207,9 +207,7 @@ impl RustudioWeb {
     /// The place, with what evi's plugin needs to connect by itself. The file stays the
     /// way it is.
     fn stamped_place(&self) -> Result<Vec<u8>> {
-        if !self.settings.place.exists() {
-            (self.settings.build)().context("failed to build the place")?;
-        }
+        (self.settings.ensure_place)().context("failed to build the place")?;
         let read = |path: &Path| {
             fs::read(path).with_context(|| format!("failed to read {}", path.display()))
         };
@@ -367,7 +365,10 @@ mod tests {
         let output = place.clone();
         Settings {
             place,
-            build: Box::new(move || {
+            ensure_place: Box::new(move || {
+                if output.exists() {
+                    return Ok(());
+                }
                 fs::create_dir_all(output.parent().expect("parent"))?;
                 Ok(fs::write(&output, "<roblox!built")?)
             }),

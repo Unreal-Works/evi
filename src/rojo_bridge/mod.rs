@@ -25,10 +25,10 @@ const HTTP_INTERNAL_SERVER_ERROR: u16 = 500;
 
 /// Build an in-process Rojo hook that routes Studio DataModel syncback calls
 /// directly into Rojo's own syncback middleware using the live ServeSession,
-/// and lets the Studio instance launched by this evi process claim the server.
+/// and lets what this evi process launched claim the server: Studio, Rustudio web or both.
 pub fn build_rojo_hook(
     syncback: bool,
-    launch: Option<Arc<LaunchTicket>>,
+    launches: Vec<Arc<LaunchTicket>>,
     plugins: Option<Arc<Plugins>>,
     rustudio_web: Option<Arc<RustudioWeb>>,
 ) -> EviHook {
@@ -42,7 +42,7 @@ pub fn build_rojo_hook(
         handler: Some(Arc::new(move |session, path, body| match path {
             "/evi/syncback/instance" => Some(process_syncback_instance(session, syncback, body)),
             "/evi/syncback/remove" => Some(process_syncback_remove(session, syncback, body)),
-            "/evi/launch/claim" => Some(process_launch_claim(launch.as_deref(), body)),
+            "/evi/launch/claim" => Some(process_launch_claim(&launches, body)),
             "/evi/plugins" => Some(process_plugins(plugins.as_deref()?, body)),
             _ => None,
         })),
@@ -59,10 +59,10 @@ fn process_plugins(plugins: &Plugins, body: &[u8]) -> (u16, Vec<u8>) {
     }
 }
 
-fn process_launch_claim(launch: Option<&LaunchTicket>, body: &[u8]) -> (u16, Vec<u8>) {
+fn process_launch_claim(launches: &[Arc<LaunchTicket>], body: &[u8]) -> (u16, Vec<u8>) {
     // Rejections use 200 with `ok = false` because the plugin's HTTP layer
     // discards the body of non-2xx responses, and the reason is worth showing.
-    let Some(launch) = launch else {
+    if launches.is_empty() {
         return encode_msgpack(
             HTTP_OK,
             &EviLaunchClaimResponse {
@@ -70,7 +70,7 @@ fn process_launch_claim(launch: Option<&LaunchTicket>, body: &[u8]) -> (u16, Vec
                 reason: Some("this evi dev server did not launch Roblox Studio".into()),
             },
         );
-    };
+    }
 
     let request: EviLaunchClaimRequest = match rmp_serde::from_slice(body) {
         Ok(req) => req,
@@ -82,7 +82,12 @@ fn process_launch_claim(launch: Option<&LaunchTicket>, body: &[u8]) -> (u16, Vec
         }
     };
 
-    let outcome = launch.claim(&request.token, &request.claim_id);
+    // Each launch has a token of its own.
+    let outcome = launches
+        .iter()
+        .map(|launch| launch.claim(&request.token, &request.claim_id))
+        .find(|outcome| *outcome != ClaimOutcome::WrongToken)
+        .unwrap_or(ClaimOutcome::WrongToken);
     match outcome {
         ClaimOutcome::Granted => {
             tracing::debug!("Roblox Studio launched by evi connected to the dev server")
@@ -284,7 +289,12 @@ mod tests {
 
     #[test]
     fn launch_claim_route_only_accepts_first_claimant() {
-        let ticket = LaunchTicket::generate().unwrap();
+        // Another one, such as that of Rustudio web, doesn't get in the way.
+        let ticket = Arc::new(LaunchTicket::generate().unwrap());
+        let launches = [
+            Arc::new(LaunchTicket::generate().unwrap()),
+            Arc::clone(&ticket),
+        ];
         // The token is only reachable through the stamped place, so read it back from one.
         let dir = std::env::temp_dir().join(format!("evi-claim-route-{}", std::process::id()));
         let _ = fs::remove_dir_all(&dir);
@@ -318,7 +328,7 @@ mod tests {
                 claim_id: claim_id.into(),
             })
             .unwrap();
-            let (status, resp) = process_launch_claim(Some(&ticket), &body);
+            let (status, resp) = process_launch_claim(&launches, &body);
             let resp: EviLaunchClaimResponse = rmp_serde::from_slice(&resp).unwrap();
             (status, resp.ok)
         };
@@ -328,7 +338,7 @@ mod tests {
         assert_eq!(claim(&token, "studio-a"), (HTTP_OK, true));
         assert_eq!(claim(&token, "studio-b"), (HTTP_OK, false));
 
-        let (status, resp) = process_launch_claim(None, &[]);
+        let (status, resp) = process_launch_claim(&[], &[]);
         assert_eq!(status, HTTP_OK);
         let resp: EviLaunchClaimResponse = rmp_serde::from_slice(&resp).unwrap();
         assert!(!resp.ok);
