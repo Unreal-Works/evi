@@ -246,6 +246,30 @@ pub struct RustudioConfig {
     pub bin: Option<PathBuf>,
     /// Extra arguments passed to every Rustudio invocation.
     pub args: Vec<String>,
+    /// Experimental: have Rustudio's web version on the dev server, with the place
+    /// open in it.
+    pub experimental_web: RustudioWebConfig,
+}
+
+/// Experimental, so this can change or go away in any version of evi.
+#[derive(Debug, Clone, Serialize, Deserialize, JsonSchema)]
+#[serde(default, deny_unknown_fields)]
+pub struct RustudioWebConfig {
+    /// Serve it with `evi dev`, and open it instead of Studio. evi downloads it the
+    /// first time.
+    pub enabled: bool,
+    /// Load the plugins of the Roblox Studio on this computer there too. evi only
+    /// reads them.
+    pub studio_plugins: bool,
+}
+
+impl Default for RustudioWebConfig {
+    fn default() -> Self {
+        Self {
+            enabled: false,
+            studio_plugins: true,
+        }
+    }
 }
 
 /// Settings for `evi test`. Jest's own options, such as `testMatch` or
@@ -1114,6 +1138,7 @@ mod tests {
     fn rustudio_section_is_optional() {
         let parsed: EviConfig = toml::from_str("").expect("parse");
         assert!(parsed.rustudio.bin.is_none());
+        assert!(!parsed.rustudio.experimental_web.enabled);
 
         let parsed: EviConfig =
             toml::from_str("[rustudio]\nbin = \"/opt/rustudio/rustudio\"\n").expect("parse");

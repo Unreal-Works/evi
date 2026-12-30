@@ -1110,6 +1110,31 @@
         "bin": {
           "description": "Path or command name of the Rustudio binary. When unset, evi checks `EVI_RUSTUDIO`, then `PATH`, then Rustudio's default install locations.",
           "type": "string"
+        },
+        "experimental_web": {
+          "allOf": [
+            {
+              "$ref": "#/definitions/RustudioWebConfig"
+            }
+          ],
+          "description": "Experimental: have Rustudio's web version on the dev server, with the place open in it."
+        }
+      },
+      "type": "object"
+    },
+    "RustudioWebConfig": {
+      "additionalProperties": false,
+      "description": "Experimental, so this can change or go away in any version of evi.",
+      "properties": {
+        "enabled": {
+          "default": false,
+          "description": "Serve it with `evi dev`, and open it instead of Studio. evi downloads it the first time.",
+          "type": "boolean"
+        },
+        "studio_plugins": {
+          "default": true,
+          "description": "Load the plugins of the Roblox Studio on this computer there too. evi only reads them.",
+          "type": "boolean"
         }
       },
       "type": "object"

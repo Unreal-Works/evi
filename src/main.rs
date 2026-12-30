@@ -15,6 +15,7 @@ mod plugins;
 mod rbx;
 mod rojo_bridge;
 mod rustudio;
+mod rustudio_web;
 mod schema;
 mod studio;
 mod testing;

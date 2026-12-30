@@ -17,6 +17,7 @@ use crate::rojo_bridge::protocol::{
     ErrorResponse, EviLaunchClaimRequest, EviLaunchClaimResponse, EviRemoveInstanceRequest,
     EviSyncbackInstanceRequest, EviSyncbackResponse,
 };
+use crate::rustudio_web::RustudioWeb;
 
 const HTTP_OK: u16 = 200;
 const HTTP_BAD_REQUEST: u16 = 400;
@@ -29,10 +30,15 @@ pub fn build_rojo_hook(
     syncback: bool,
     launch: Option<Arc<LaunchTicket>>,
     plugins: Option<Arc<Plugins>>,
+    rustudio_web: Option<Arc<RustudioWeb>>,
 ) -> EviHook {
+    let router = plugins.as_ref().map(Plugins::router);
     EviHook {
         syncback,
-        router: plugins.as_ref().map(Plugins::router),
+        router: match rustudio_web {
+            Some(web) => Some(web.router(router)),
+            None => router,
+        },
         handler: Some(Arc::new(move |session, path, body| match path {
             "/evi/syncback/instance" => Some(process_syncback_instance(session, syncback, body)),
             "/evi/syncback/remove" => Some(process_syncback_remove(session, syncback, body)),

@@ -35,7 +35,8 @@ there, and Lune itself is part of evi. Paths start from the folder that you run 
 
 - **`get`, `post`, `put`, `patch` and `delete`** answer requests to a path. `:name`
   stands for one part of it, and `*` at the end for the rest. Paths under `/api` and
-  `/evi` are taken.
+  `/evi` are taken, and `/rustudio` is with Rustudio
+  [in the browser](rustudio.md#in-the-browser).
 - **`options`** from `evi.toml`.
 - **`name`** of the plugin, and the **`url`** of the server.
 

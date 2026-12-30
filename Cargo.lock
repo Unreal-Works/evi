@@ -1642,6 +1642,7 @@ dependencies = [
  "codespan-reporting",
  "console 0.16.8",
  "dotenvy",
+ "flate2",
  "full_moon",
  "getrandom 0.3.4",
  "git2",
@@ -1652,6 +1653,7 @@ dependencies = [
  "mlua",
  "mlua-luau-scheduler",
  "mlua-sys",
+ "opener",
  "percent-encoding",
  "rbx_binary",
  "rbx_dom_weak",
@@ -1666,9 +1668,11 @@ dependencies = [
  "serde_bytes",
  "serde_json",
  "serde_yaml",
+ "sha2",
  "similar",
  "structopt",
  "stylua",
+ "tar",
  "tempfile",
  "tokio",
  "toml 1.2.3+spec-1.1.0",
@@ -5918,6 +5922,16 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "a75fb188eb626b924683e3b95e3a48e63551fcfb51949de2f06a9d91dbee93c9"
 dependencies = [
  "core-foundation-sys",
+ "libc",
+]
+
+[[package]]
+name = "tar"
+version = "0.4.47"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "371538b942cd836601a670383ddda29bd103594ebfeec5b0aa66e3de8365287c"
+dependencies = [
+ "filetime",
  "libc",
 ]
 
