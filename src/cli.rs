@@ -221,7 +221,8 @@ pub enum Command {
         #[arg(long, conflicts_with = "no_open")]
         open: bool,
 
-        /// Skip auto-opening Roblox Studio even if studio.auto_open is set.
+        /// Skip auto-opening Roblox Studio even if studio.auto_open is set, and
+        /// Rustudio web too.
         #[arg(long, conflicts_with = "open")]
         no_open: bool,
     },

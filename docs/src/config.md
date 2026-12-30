@@ -435,6 +435,9 @@ args = []
 [rustudio.experimental_web]
 enabled = false
 
+# Open it in the browser with evi dev, whether or not Studio opens
+auto_open = false
+
 # Load the plugins from Roblox Studio there too
 studio_plugins = true
 ```

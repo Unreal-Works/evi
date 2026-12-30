@@ -41,9 +41,6 @@ async fn cloud_place(config: &EviConfig) -> Result<Option<Place>> {
         AutoOpen::Place(id) => (Some(id.get()), format!("place {id}")),
         AutoOpen::Start(_) => (None, "the game's start place".to_string()),
     };
-    if config.rustudio.experimental_web.enabled {
-        bail!("Rustudio web can't open {name} from Roblox (see rustudio.experimental_web)");
-    }
     if launches_rustudio(&config.studio, &config.rustudio) {
         bail!("Rustudio can't open {name} from Roblox, only Roblox Studio can (see studio.bin)");
     }

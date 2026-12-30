@@ -26,6 +26,10 @@ struct Dev<'a> {
 
 impl<'a> Dev<'a> {
     fn start(project: &'a Project) -> Self {
+        Self::start_with(project, &[])
+    }
+
+    fn start_with(project: &'a Project, flags: &[&str]) -> Self {
         let port = free_port();
         let log = fs::File::create(project.path("log.txt")).expect("log");
         let evi = project
@@ -33,6 +37,8 @@ impl<'a> Dev<'a> {
             .env("HOME", home(project))
             .env("LOCALAPPDATA", home(project))
             .env("XDG_RUNTIME_DIR", project.root.join("state"))
+            .env("BROWSER", project.path("browser.sh"))
+            .args(flags)
             .stdin(Stdio::null())
             .stdout(log.try_clone().expect("log"))
             .stderr(log)
@@ -209,4 +215,56 @@ fn has_the_place_and_studios_plugins() {
 
     let plugins: Vec<_> = fs::read_dir(plugins).expect("plugins").flatten().collect();
     assert_eq!(plugins.len(), 1, "evi added to Studio's plugins");
+}
+
+/// Studio and the browser are programs that only write down what they should open.
+#[cfg(target_os = "linux")]
+#[test]
+fn studio_and_the_browser_open_on_their_own() {
+    use std::os::unix::fs::PermissionsExt;
+
+    for (studio, web, flags, opened) in [
+        (true, false, &[][..], [true, false]),
+        (false, true, &[], [false, true]),
+        (true, true, &[], [true, true]),
+        (false, false, &["--open"], [true, false]),
+        (false, true, &["--open"], [true, true]),
+        (true, true, &["--no-open"], [false, false]),
+    ] {
+        let project = Project::new();
+        pretend_download(&project);
+        for name in ["studio", "browser"] {
+            let script = project.path(&format!("{name}.sh"));
+            let log = project.path(&format!("{name}.txt"));
+            let code = format!(
+                "#!/bin/sh\necho \"$@\" > {0}.part\nmv {0}.part {0}\n",
+                log.display()
+            );
+            project.write(&format!("{name}.sh"), code);
+            fs::set_permissions(script, fs::Permissions::from_mode(0o755)).expect("executable");
+        }
+        project.write(
+            "evi.toml",
+            format!(
+                "[studio]\nbin = {:?}\nauto_open = {studio}\nauto_connect = false\n\n\
+                 [rustudio.experimental_web]\nenabled = true\nauto_open = {web}\n",
+                project.path("studio.sh")
+            ),
+        );
+        let dev = Dev::start_with(&project, flags);
+        let has_opened = || ["studio.txt", "browser.txt"].map(|log| project.path(log).exists());
+        wait_until(SYNC_TIMEOUT, || (has_opened() == opened).then_some(()));
+        // What shouldn't open could still do so.
+        std::thread::sleep(Duration::from_secs(1));
+        let case = format!("Studio {studio}, web {web}, {flags:?}: {}", dev.log());
+        assert_eq!(has_opened(), opened, "{case}");
+        if opened[0] {
+            let place = "--task EditFile --localPlaceFile build/game.rbxl";
+            assert_eq!(project.read("studio.txt").trim(), place, "{case}");
+        }
+        if opened[1] {
+            let url = format!("http://127.0.0.1:{}/rustudio/", dev.port);
+            assert_eq!(project.read("browser.txt").trim(), url, "{case}");
+        }
+    }
 }

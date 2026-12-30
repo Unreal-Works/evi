@@ -255,9 +255,11 @@ pub struct RustudioConfig {
 #[derive(Debug, Clone, Serialize, Deserialize, JsonSchema)]
 #[serde(default, deny_unknown_fields)]
 pub struct RustudioWebConfig {
-    /// Serve it with `evi dev`, and open it instead of Studio. evi downloads it the
-    /// first time.
+    /// Serve it with `evi dev`. evi downloads it the first time.
     pub enabled: bool,
+    /// Open it in the browser with `evi dev`. This doesn't change whether Studio
+    /// opens, which is up to `studio.auto_open`.
+    pub auto_open: bool,
     /// Load the plugins of the Roblox Studio on this computer there too. evi only
     /// reads them.
     pub studio_plugins: bool,
@@ -267,6 +269,7 @@ impl Default for RustudioWebConfig {
     fn default() -> Self {
         Self {
             enabled: false,
+            auto_open: false,
             studio_plugins: true,
         }
     }
@@ -1139,6 +1142,7 @@ mod tests {
         let parsed: EviConfig = toml::from_str("").expect("parse");
         assert!(parsed.rustudio.bin.is_none());
         assert!(!parsed.rustudio.experimental_web.enabled);
+        assert!(!parsed.rustudio.experimental_web.auto_open);
 
         let parsed: EviConfig =
             toml::from_str("[rustudio]\nbin = \"/opt/rustudio/rustudio\"\n").expect("parse");

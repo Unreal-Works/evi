@@ -21,7 +21,8 @@ Make `evi.toml` and a small game to start from. See [Start a project](start.md).
 Serve the project to Studio. See [Develop in Studio](dev.md).
 
 - `--open`: open Studio, also when `studio.auto_open` is false.
-- `--no-open`: don't open it.
+- `--no-open`: don't open it, and Rustudio [in the browser](rustudio.md#in-the-browser)
+  neither.
 - `--no-syncback`: don't write changes from Studio to your files.
 - `--port <PORT>`: use this port instead of `bridge.listen_port`.
 
