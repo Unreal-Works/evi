@@ -1,0 +1,52 @@
+name: Try check speed
+on:
+  push:
+    branches: [try-check-speed]
+permissions:
+  contents: read
+jobs:
+  speed:
+    strategy:
+      fail-fast: false
+      matrix:
+        build: [flags, all]
+    runs-on: windows-2022
+    timeout-minutes: 60
+    defaults:
+      run:
+        shell: bash
+    env:
+      EVI_SKIP_LAUNCHER: 1
+      NO_COLOR: 1
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          submodules: recursive
+          fetch-depth: 3
+      - if: matrix.build == 'flags'
+        run: git checkout HEAD~2 -- src native Cargo.toml Cargo.lock
+      - uses: actions-rust-lang/setup-rust-toolchain@v2
+        with:
+          build-warnings: warn
+          cache-key: speed-${{ matrix.build }}
+      - run: cargo build --release --locked
+      - run: |
+          curl -sSLO https://github.com/Unreal-Works/evi/releases/download/v2026.12.15/evi-x86_64-pc-windows-msvc.zip
+          mkdir old && unzip -q evi-x86_64-pc-windows-msvc.zip -d old
+          mkdir ../corpus && cp corpus.sh ../corpus && cd ../corpus && bash corpus.sh
+      - run: |
+          root=$PWD
+          cd ../corpus
+          nproc
+          for i in 1 2; do
+            for command in analyze lint; do
+              for evi in "$root/old/evi.exe" "$root/target/release/evi.exe"; do
+                echo "== $command $evi"
+                time "$evi" $command > "$(basename "$(dirname "$evi")")-$command.txt" 2>&1 || true
+              done
+            done
+          done
+          python "$root/heads.py" old-analyze.txt release-analyze.txt
+          cmp old-lint.txt release-lint.txt && echo same lint
+      - if: matrix.build == 'all'
+        run: cargo test --release --locked --test diagnostics --test analyze --test lsp --test plugins
