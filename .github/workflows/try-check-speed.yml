@@ -4,6 +4,7 @@ on:
     branches: [try-check-speed]
 permissions:
   contents: read
+  actions: read
 jobs:
   build:
     strategy:
@@ -33,11 +34,11 @@ jobs:
         with:
           name: ${{ matrix.build }}
           path: target/release/evi.exe
-      - if: matrix.build == 'all'
-        run: cargo test --release --locked --no-fail-fast --test diagnostics --test analyze --test lsp --test plugins
+      - env:
+          TEMP: ${{ runner.temp }}
+          TMP: ${{ runner.temp }}
+        run: cargo test --release --locked --no-fail-fast --test analyze --test settings --test aliases --test lsp --test plugins
   measure:
-    needs: build
-    if: ${{ !cancelled() }}
     runs-on: windows-2022
     timeout-minutes: 30
     defaults:
@@ -50,7 +51,10 @@ jobs:
       - uses: actions/checkout@v7
       - uses: actions/download-artifact@v8
         with:
-          path: built
+          name: all
+          path: built/all
+          run-id: 53040000454
+          github-token: ${{ github.token }}
       - run: |
           curl -sSLO https://github.com/Unreal-Works/evi/releases/download/v2026.12.15/evi-x86_64-pc-windows-msvc.zip
           7z x -y -obuilt/old evi-x86_64-pc-windows-msvc.zip > /dev/null
@@ -72,5 +76,5 @@ jobs:
           done
           export PYTHONIOENCODING=utf8
           for name in old all; do grep -oE "^.*: (TypeError|SyntaxError|[A-Z][A-Za-z]+): " $name-analyze.txt | sort > $name-places.txt; wc -l $name-places.txt; done
-          diff old-places.txt all-places.txt | head -20 || true
+          diff old-places.txt all-places.txt | head -20 || true; diff old-places.txt all-places.txt | wc -l
           cmp old-lint.txt all-lint.txt && echo same lint
