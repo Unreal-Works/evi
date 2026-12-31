@@ -9,7 +9,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        build: [flags, all]
+        build: [all]
     runs-on: windows-2022
     timeout-minutes: 60
     defaults:
@@ -34,10 +34,10 @@ jobs:
           name: ${{ matrix.build }}
           path: target/release/evi.exe
       - if: matrix.build == 'all'
-        run: cargo test --release --locked --test diagnostics --test analyze --test lsp --test plugins
+        run: cargo test --release --locked --no-fail-fast --test diagnostics --test analyze --test lsp --test plugins
   measure:
     needs: build
-    if: always()
+    if: ${{ !cancelled() }}
     runs-on: windows-2022
     timeout-minutes: 30
     defaults:
@@ -64,13 +64,13 @@ jobs:
           echo "$NUMBER_OF_PROCESSORS cores"
           for i in 1 2; do
             for command in analyze lint; do
-              for name in old flags all; do
+              for name in old all; do
                 echo "== $command $name"
                 time "$root/built/$name/evi.exe" $command > "$name-$command.txt" 2>&1 || true
               done
             done
           done
           export PYTHONIOENCODING=utf8
-          python "$root/heads.py" old-analyze.txt all-analyze.txt || true
-          python "$root/heads.py" old-analyze.txt flags-analyze.txt || true
+          for name in old all; do grep -oE "^.*: (TypeError|SyntaxError|[A-Z][A-Za-z]+): " $name-analyze.txt | sort > $name-places.txt; wc -l $name-places.txt; done
+          diff old-places.txt all-places.txt | head -20 || true
           cmp old-lint.txt all-lint.txt && echo same lint
