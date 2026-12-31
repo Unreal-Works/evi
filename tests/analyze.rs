@@ -292,3 +292,48 @@ fn the_projects_own_jest_globals_win() {
     );
     passes(&project, &["analyze"]);
 }
+
+#[test]
+fn checks_on_all_cores_with_the_same_result_each_time() {
+    let project = Project::new();
+    // Each module requires the next one, and the last one the first again.
+    let count = 40;
+    for index in 0..count {
+        project.write(
+            &format!("src/shared/Module{index}.luau"),
+            &format!(
+                "--!strict\n\
+                 local other = require(\"./Module{}\")\n\n\
+                 export type Item = {{ value: number, next: other.Item? }}\n\n\
+                 local missing = script.Parent:WaitForChild(\"Missing\", 5)\n\
+                 local wrong: number = script.Parent:WaitForChild(\"Module{index}\").Name\n\n\
+                 return {{ missing = missing.Name, wrong = wrong, item = {{ value = \"\" }} :: Item }}\n",
+                (index + 1) % count
+            ),
+        );
+    }
+    let analyze = || {
+        let (success, shown) = run(&project, &["-v", "analyze"]);
+        assert!(!success, "{shown}");
+        let checked = shown
+            .lines()
+            .find(|line| line.contains("checked on all cores"))
+            .unwrap_or_else(|| panic!("nothing checked in parallel: {shown}"));
+        assert!(!checked.contains("modules=0"), "{checked}");
+        // Windows shows the errors without code frames.
+        shown
+            .lines()
+            .filter(|line| line.contains(".luau") && !line.contains("DEBUG"))
+            .map(str::to_string)
+            .collect::<Vec<_>>()
+    };
+    let first = analyze();
+    for index in 0..count {
+        let name = format!("Module{index}.luau");
+        assert!(
+            first.iter().any(|line| line.contains(&name)),
+            "{name} is missing in {first:?}"
+        );
+    }
+    assert_eq!(analyze(), first);
+}

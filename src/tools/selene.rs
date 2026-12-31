@@ -1,5 +1,6 @@
 use std::collections::HashMap;
 use std::fs;
+use std::io;
 use std::path::{Path, PathBuf};
 use std::time::SystemTime;
 
@@ -15,7 +16,7 @@ use crate::config::{StyleSections, ToolEntry};
 use crate::diagnostics::{
     self, Diagnostic, FileId, Label, Reporter, Severity as DiagnosticSeverity, Summary,
 };
-use crate::tools;
+use crate::{parallel, tools};
 
 const CONFIG_FILES: &[&str] = &["selene.toml"];
 
@@ -196,49 +197,51 @@ pub fn lint_with_summaries(
     let checker = Checker::new(config, std_lib)
         .map_err(|err| anyhow::anyhow!("failed to initialize checker: {err}"))?;
 
-    let mut reporter = Reporter::stderr();
-    let mut file_count = 0usize;
+    let files: Vec<PathBuf> = paths
+        .iter()
+        .flat_map(|target| collect_lua_files(target))
+        .filter(|path| !exclude.is_match(path))
+        .collect();
 
-    for target in paths {
-        for file_path in collect_lua_files(&target) {
-            if exclude.is_match(&file_path) {
+    // Linting is nearly all of the work. Reporting stays in order.
+    let results = parallel::map(&files, |file_path| {
+        let source = fs::read_to_string(file_path)?;
+        let found = full_moon::parse_fallible(&source, LuaVersion::luau())
+            .into_result()
+            .map(|ast| checker.test_on(&ast));
+        io::Result::Ok((source, found))
+    });
+
+    let mut reporter = Reporter::stderr();
+    for (file_path, result) in files.iter().zip(results) {
+        let (source, found) = match result {
+            Ok(result) => result,
+            Err(err) => {
+                tracing::warn!(path = %file_path.display(), %err, "failed to read file for selene");
                 continue;
             }
-            file_count += 1;
-
-            let source = match fs::read_to_string(&file_path) {
-                Ok(content) => content,
-                Err(err) => {
-                    tracing::warn!(path = %file_path.display(), %err, "failed to read file for selene");
-                    continue;
+        };
+        let file_id = reporter.add_file(file_path, source);
+        match found {
+            Ok(items) => {
+                for item in items {
+                    let severity = match item.severity {
+                        Severity::Allow => continue,
+                        Severity::Error => DiagnosticSeverity::Error,
+                        Severity::Warning => DiagnosticSeverity::Warning,
+                    };
+                    reporter.emit(&to_diagnostic(file_id, severity, item.diagnostic));
                 }
-            };
-
-            let file_id = reporter.add_file(&file_path, source);
-            let ast = match full_moon::parse_fallible(reporter.source(file_id), LuaVersion::luau())
-                .into_result()
-            {
-                Ok(ast) => ast,
-                Err(errors) => {
-                    for err in &errors {
-                        reporter.emit(&diagnostics::parse_error(file_id, err));
-                    }
-                    continue;
+            }
+            Err(errors) => {
+                for err in &errors {
+                    reporter.emit(&diagnostics::parse_error(file_id, err));
                 }
-            };
-
-            for item in checker.test_on(&ast) {
-                let severity = match item.severity {
-                    Severity::Allow => continue,
-                    Severity::Error => DiagnosticSeverity::Error,
-                    Severity::Warning => DiagnosticSeverity::Warning,
-                };
-                reporter.emit(&to_diagnostic(file_id, severity, item.diagnostic));
             }
         }
     }
 
-    reporter.finish_with(label, Some(file_count), summaries)
+    reporter.finish_with(label, Some(files.len()), summaries)
 }
 
 fn to_diagnostic(
