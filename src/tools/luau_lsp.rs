@@ -11,6 +11,7 @@ use serde_json::json;
 
 use crate::config::{AnalyzeConfig, LuauLspConfig};
 use crate::diagnostics::{self, Diagnostic, FileId, Label, Reporter, Severity, Summary};
+use crate::parallel;
 use crate::tools::ToolExitError;
 
 const EMBEDDED_ROBLOX_DEFS: &str =
@@ -18,6 +19,9 @@ const EMBEDDED_ROBLOX_DEFS: &str =
 
 unsafe extern "C" {
     fn evi_luau_lsp_run(argc: c_int, argv: *mut *mut c_char) -> c_int;
+    fn evi_luau_analyze_start();
+    fn evi_luau_analyze_work();
+    fn evi_luau_analyze_stop();
     fn evi_luau_lsp_write_stderr(data: *const c_char, len: usize);
 }
 
@@ -653,7 +657,21 @@ fn run_cli(entry: &LuauLspConfig, extra_args: &[String]) -> Result<()> {
     }
 
     let mut ptrs: Vec<*mut c_char> = raw_args.iter().map(|s| s.as_ptr() as *mut c_char).collect();
-    let code = unsafe { evi_luau_lsp_run(ptrs.len() as c_int, ptrs.as_mut_ptr()) };
+    let mut run = || unsafe { evi_luau_lsp_run(ptrs.len() as c_int, ptrs.as_mut_ptr()) };
+    let code = if extra_args.first().is_some_and(|arg| arg == "analyze") {
+        // Files are checked on all cores, see native/luau_analyze.cpp.
+        unsafe { evi_luau_analyze_start() };
+        parallel::alongside(
+            || unsafe { evi_luau_analyze_work() },
+            || {
+                let code = run();
+                unsafe { evi_luau_analyze_stop() };
+                code
+            },
+        )
+    } else {
+        run()
+    };
     if code != 0 {
         return Err(ToolExitError {
             tool: "luau-lsp",

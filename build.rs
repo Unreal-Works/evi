@@ -2,6 +2,9 @@ use std::path::Path;
 
 fn main() {
     println!("cargo:rerun-if-changed=native/CMakeLists.txt");
+    println!("cargo:rerun-if-changed=native/allocator.cpp");
+    println!("cargo:rerun-if-changed=native/faster_definitions.cmake");
+    println!("cargo:rerun-if-changed=native/luau_analyze.cpp");
     println!("cargo:rerun-if-changed=native/luau_lsp_shim.cpp");
     println!("cargo:rerun-if-changed=native/luau_coverage.cpp");
     println!("cargo:rerun-if-changed=native/luau_globals.cpp");
@@ -10,11 +13,18 @@ fn main() {
     println!("cargo:rerun-if-changed=vendor/luau-lsp/src/main.cpp");
     println!("cargo:rerun-if-changed=vendor/luau-lsp/src/AnalyzeCli.cpp");
 
-    let dst = cmake::Config::new("native")
+    let mut config = cmake::Config::new("native");
+    config
         .build_target("evi_luau_lsp")
         // Always compile Luau in Release mode so static analysis stays fast even in debug builds.
-        .profile("Release")
-        .build();
+        .profile("Release");
+    if std::env::var("CARGO_CFG_TARGET_ENV").is_ok_and(|env| env == "msvc") {
+        // For Visual Studio, the cmake crate drops the flags that make a Release build fast.
+        for flag in ["/O2", "/Ob2", "/DNDEBUG"] {
+            config.cflag(flag).cxxflag(flag);
+        }
+    }
+    let dst = config.build();
 
     let build_dir = dst.join("build");
     let lsp_dir = build_dir.join("luau-lsp");

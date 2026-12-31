@@ -22,10 +22,13 @@ add_subdirectory(
     "${CMAKE_CURRENT_BINARY_DIR}/luau-lsp"
 )
 
+include(faster_definitions.cmake)
+
 add_library(evi_luau_lsp STATIC
     "${CMAKE_CURRENT_SOURCE_DIR}/../vendor/luau-lsp/src/main.cpp"
-    "${CMAKE_CURRENT_SOURCE_DIR}/../vendor/luau-lsp/src/AnalyzeCli.cpp"
+    "${CMAKE_CURRENT_SOURCE_DIR}/allocator.cpp"
     "${CMAKE_CURRENT_SOURCE_DIR}/luau_lsp_shim.cpp"
+    "${CMAKE_CURRENT_SOURCE_DIR}/luau_analyze.cpp"
     "${CMAKE_CURRENT_SOURCE_DIR}/luau_coverage.cpp"
     "${CMAKE_CURRENT_SOURCE_DIR}/luau_globals.cpp"
     "${CMAKE_CURRENT_SOURCE_DIR}/mlua_extra.cpp"
