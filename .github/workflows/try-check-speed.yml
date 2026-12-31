@@ -22,9 +22,9 @@ jobs:
       - uses: actions/checkout@v7
         with:
           submodules: recursive
-          fetch-depth: 3
+          fetch-depth: 4
       - if: matrix.build == 'flags'
-        run: git checkout HEAD~2 -- src native Cargo.toml Cargo.lock
+        run: git checkout HEAD~3 -- src native Cargo.toml Cargo.lock
       - uses: actions-rust-lang/setup-rust-toolchain@v2
         with:
           build-warnings: warn
@@ -33,7 +33,7 @@ jobs:
       - run: |
           curl -sSLO https://github.com/Unreal-Works/evi/releases/download/v2026.12.15/evi-x86_64-pc-windows-msvc.zip
           mkdir old && unzip -q evi-x86_64-pc-windows-msvc.zip -d old
-          mkdir ../corpus && cp corpus.sh ../corpus && cd ../corpus && bash corpus.sh
+          mkdir ../corpus && tr -d '\r' < corpus.sh > ../corpus/corpus.sh && cd ../corpus && bash corpus.sh
       - run: |
           root=$PWD
           cd ../corpus
