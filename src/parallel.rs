@@ -17,11 +17,15 @@ fn cores() -> usize {
 /// once `main` is done.
 pub fn alongside<R>(work: impl Fn() + Sync, main: impl FnOnce() -> R) -> R {
     thread::scope(|scope| {
-        for _ in 0..cores() {
-            thread::Builder::new()
+        for started in 0..cores() {
+            let spawned = thread::Builder::new()
                 .stack_size(STACK_SIZE)
-                .spawn_scoped(scope, &work)
-                .expect("failed to spawn a worker thread");
+                .spawn_scoped(scope, &work);
+            // Panicking later than for the first would wait for the others forever.
+            if started > 0 && spawned.is_err() {
+                break;
+            }
+            spawned.expect("failed to spawn a worker thread");
         }
         main()
     })

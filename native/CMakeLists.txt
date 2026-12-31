@@ -22,7 +22,7 @@ add_subdirectory(
     "${CMAKE_CURRENT_BINARY_DIR}/luau-lsp"
 )
 
-include(faster_definitions.cmake)
+include(luau_patches.cmake)
 
 add_library(evi_luau_lsp STATIC
     "${CMAKE_CURRENT_SOURCE_DIR}/../vendor/luau-lsp/src/main.cpp"

@@ -3,7 +3,7 @@ use std::path::Path;
 fn main() {
     println!("cargo:rerun-if-changed=native/CMakeLists.txt");
     println!("cargo:rerun-if-changed=native/allocator.cpp");
-    println!("cargo:rerun-if-changed=native/faster_definitions.cmake");
+    println!("cargo:rerun-if-changed=native/luau_patches.cmake");
     println!("cargo:rerun-if-changed=native/luau_analyze.cpp");
     println!("cargo:rerun-if-changed=native/luau_lsp_shim.cpp");
     println!("cargo:rerun-if-changed=native/luau_coverage.cpp");

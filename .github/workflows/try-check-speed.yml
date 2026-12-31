@@ -5,7 +5,7 @@ on:
 permissions:
   contents: read
 jobs:
-  speed:
+  build:
     strategy:
       fail-fast: false
       matrix:
@@ -17,36 +17,60 @@ jobs:
         shell: bash
     env:
       EVI_SKIP_LAUNCHER: 1
-      NO_COLOR: 1
     steps:
       - uses: actions/checkout@v7
         with:
           submodules: recursive
-          fetch-depth: 4
+          fetch-depth: 10
       - if: matrix.build == 'flags'
-        run: git checkout HEAD~3 -- src native Cargo.toml Cargo.lock
+        run: git checkout c01c0c17aeeae14569c1050d1ed498f17c962f8e -- src native Cargo.toml Cargo.lock
       - uses: actions-rust-lang/setup-rust-toolchain@v2
         with:
           build-warnings: warn
           cache-key: speed-${{ matrix.build }}
       - run: cargo build --release --locked
+      - uses: actions/upload-artifact@v7
+        with:
+          name: ${{ matrix.build }}
+          path: target/release/evi.exe
+      - if: matrix.build == 'all'
+        run: cargo test --release --locked --test diagnostics --test analyze --test lsp --test plugins
+  measure:
+    needs: build
+    if: always()
+    runs-on: windows-2022
+    timeout-minutes: 30
+    defaults:
+      run:
+        shell: bash
+    env:
+      EVI_SKIP_LAUNCHER: 1
+      NO_COLOR: 1
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/download-artifact@v8
+        with:
+          path: built
       - run: |
           curl -sSLO https://github.com/Unreal-Works/evi/releases/download/v2026.12.15/evi-x86_64-pc-windows-msvc.zip
-          mkdir old && unzip -q evi-x86_64-pc-windows-msvc.zip -d old
-          mkdir ../corpus && tr -d '\r' < corpus.sh > ../corpus/corpus.sh && cd ../corpus && bash corpus.sh
+          7z x -y -obuilt/old evi-x86_64-pc-windows-msvc.zip > /dev/null
+          mkdir ../corpus
+          tr -d '\r' < corpus.sh > ../corpus/corpus.sh
+          cd ../corpus
+          bash corpus.sh
       - run: |
           root=$PWD
           cd ../corpus
-          nproc
+          echo "$NUMBER_OF_PROCESSORS cores"
           for i in 1 2; do
             for command in analyze lint; do
-              for evi in "$root/old/evi.exe" "$root/target/release/evi.exe"; do
-                echo "== $command $evi"
-                time "$evi" $command > "$(basename "$(dirname "$evi")")-$command.txt" 2>&1 || true
+              for name in old flags all; do
+                echo "== $command $name"
+                time "$root/built/$name/evi.exe" $command > "$name-$command.txt" 2>&1 || true
               done
             done
           done
-          python "$root/heads.py" old-analyze.txt release-analyze.txt
-          cmp old-lint.txt release-lint.txt && echo same lint
-      - if: matrix.build == 'all'
-        run: cargo test --release --locked --test diagnostics --test analyze --test lsp --test plugins
+          export PYTHONIOENCODING=utf8
+          python "$root/heads.py" old-analyze.txt all-analyze.txt || true
+          python "$root/heads.py" old-analyze.txt flags-analyze.txt || true
+          cmp old-lint.txt all-lint.txt && echo same lint

@@ -26,7 +26,10 @@ struct Work
 {
     std::mutex mutex;
     std::condition_variable wake;
+    std::condition_variable idle;
     std::deque<std::function<void()>> tasks;
+    std::size_t busy = 0;
+    std::size_t done = 0;
     bool active = false;
 };
 
@@ -133,6 +136,10 @@ void checkInParallel(WorkspaceFolder& workspace, const std::vector<std::string>&
     {
         // luau-lsp gets to the modules that are left one by one, and warns about this one.
     }
+
+    // A thread still holds on to its last module for a moment after it's checked.
+    std::unique_lock lock(g_work.mutex);
+    g_work.idle.wait(lock, [] { return g_work.busy == 0 && g_work.tasks.empty(); });
 }
 
 } // namespace
@@ -155,6 +162,7 @@ extern "C" void evi_luau_analyze_start()
 {
     std::lock_guard lock(g_work.mutex);
     g_work.active = true;
+    g_work.done = 0;
 }
 
 // Checks modules on this thread until `evi_luau_analyze_stop`. The threads come from Rust,
@@ -169,18 +177,26 @@ extern "C" void evi_luau_analyze_work()
             break;
         auto task = std::move(g_work.tasks.front());
         g_work.tasks.pop_front();
+        ++g_work.busy;
         lock.unlock();
         task();
         task = nullptr;
         lock.lock();
+        --g_work.busy;
+        ++g_work.done;
+        g_work.idle.notify_all();
     }
 }
 
-extern "C" void evi_luau_analyze_stop()
+// Returns how many modules the threads have checked.
+extern "C" std::size_t evi_luau_analyze_stop()
 {
+    std::size_t done;
     {
         std::lock_guard lock(g_work.mutex);
         g_work.active = false;
+        done = g_work.done;
     }
     g_work.wake.notify_all();
+    return done;
 }

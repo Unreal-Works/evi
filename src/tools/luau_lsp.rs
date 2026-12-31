@@ -21,7 +21,7 @@ unsafe extern "C" {
     fn evi_luau_lsp_run(argc: c_int, argv: *mut *mut c_char) -> c_int;
     fn evi_luau_analyze_start();
     fn evi_luau_analyze_work();
-    fn evi_luau_analyze_stop();
+    fn evi_luau_analyze_stop() -> usize;
     fn evi_luau_lsp_write_stderr(data: *const c_char, len: usize);
 }
 
@@ -665,7 +665,8 @@ fn run_cli(entry: &LuauLspConfig, extra_args: &[String]) -> Result<()> {
             || unsafe { evi_luau_analyze_work() },
             || {
                 let code = run();
-                unsafe { evi_luau_analyze_stop() };
+                let modules = unsafe { evi_luau_analyze_stop() };
+                tracing::debug!(modules, "checked on all cores");
                 code
             },
         )
