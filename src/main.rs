@@ -31,6 +31,10 @@ use tracing_subscriber::EnvFilter;
 use crate::cli::{Cli, Command, RbxAction, ToolName};
 use crate::config::EviConfig;
 
+/// Luau gets its memory from here too, see native/allocator.cpp.
+#[global_allocator]
+static ALLOCATOR: mimalloc::MiMalloc = mimalloc::MiMalloc;
+
 #[tokio::main]
 async fn main() -> ExitCode {
     // Parsing ends the program for `evi` alone and for `evi help`.
